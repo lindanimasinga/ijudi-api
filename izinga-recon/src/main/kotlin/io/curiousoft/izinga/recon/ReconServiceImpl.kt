@@ -205,6 +205,13 @@ class ReconServiceImpl(
             it.isPermEmployed = messng.isPermanentEmployed ?: false
         }
 
+        // FEAT-001: snapshot mobileNumber at creation time for payout completion notification.
+        // Set only if not already captured (preserves existing snapshot on loaded PENDING payouts;
+        // also backfills payouts created before this feature was deployed).
+        if (payout.mobileNumber.isNullOrBlank() && !messng.mobileNumber.isNullOrBlank()) {
+            payout.mobileNumber = messng.mobileNumber
+        }
+
         // IDEMPOTENCY (second line of defence): use explicit id comparison (not equals/hashCode)
         // to guard against duplicate order entries within the bundle.
         payout.orders.firstOrNull { it.id == order.id }
@@ -354,7 +361,9 @@ class ReconServiceImpl(
                 )
             }
 
-        bundleResponse.payoutItemResults
+        // FEAT-001: collect completed messenger payouts so we can both publish order events
+        // and fire WhatsApp payout-completion notifications in the same pass.
+        val completedMessengerPayouts = bundleResponse.payoutItemResults
             .filter { it.type == PayoutType.MESSENGER }
             .mapNotNull { result ->
                 messengerPayoutRepository.findByToIdAndPayoutStage(result.toId, PayoutStage.PROCESSING)
@@ -377,12 +386,34 @@ class ReconServiceImpl(
                     }
             }
             .filter { it.paid }
+
+        completedMessengerPayouts
             .flatMap { it.orders }
             .forEach {
                 applicationEventPublisher.publishEvent(
                     OrderPayoutEvent(source = this, orderId = it.id!!, isMessengerPaid = true)
                 )
             }
+
+        // FEAT-001: notify each driver whose payout completed.
+        // Uses payout.id as cooldown key (per-payout, not per-driver) so a driver completing
+        // two separate payouts within 24h receives both notifications (see ADR-032).
+        completedMessengerPayouts.forEach { payout ->
+            val mobile = payout.mobileNumber
+            if (!mobile.isNullOrBlank()) {
+                payoutNotificationPort?.notifyDriverPayoutCompleted(
+                    mobileNumber = mobile,
+                    driverName = payout.toName.ifBlank { "Driver" },
+                    amountPaid = payout.total,
+                    recipientId = payout.id!!
+                )
+            } else {
+                logger.warn(
+                    "[FEAT-001] mobileNumber not captured for completed messenger payout {} (toId={}); skipping WhatsApp notification",
+                    payout.id, payout.toId
+                )
+            }
+        }
 
         bundleResponse.payoutItemResults
             .filter { it.type == PayoutType.AMBASSADOR }

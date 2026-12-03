@@ -575,4 +575,129 @@ class WhatsappNotificationServiceTest {
         // Only one notification should have been sent
         verify(whatsAppService, times(1)).sendMessage(anyString(), any());
     }
+
+    // ─── notifyDriverPayoutCompleted (FEAT-001) ──────────────────────────────
+
+    @Test
+    void notifyDriverPayoutCompleted_blankMobile_returnsWithoutSending() {
+        // Branch 1a: blank string — guard fires, early return, no outbound call
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        verify(whatsAppService, never()).sendMessage(anyString(), any());
+
+        // Branch 1b: null — NPE caught inside try/catch (after blank guard check), no outbound call
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(null, "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        verify(whatsAppService, never()).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_validMobile_postsTemplateWithNameAndAmount() throws java.io.IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Sipho Dlamini", java.math.BigDecimal.valueOf(103.50), "payout-p1");
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(eq("testPhoneId"), captor.capture());
+        verify(callMock).execute();
+
+        WhatsappTemplateRequest request = captor.getValue();
+        // 0-prefix normalised to +27
+        assertEquals("+27821234567", request.getTo());
+        assertEquals("driver_payout_completed", request.getTemplate().getName());
+        assertEquals("en", request.getTemplate().getLanguage().getCode());
+        var bodyComp = request.getTemplate().getComponents().get(0);
+        assertEquals(WhatsappTemplateRequest.ComponentType.BODY, bodyComp.getType());
+        // {{1}} = driver name
+        assertEquals("Sipho Dlamini", bodyComp.getParameters().get(0).getText());
+        // {{2}} = amount formatted to 2 decimal places
+        assertEquals("103.50", bodyComp.getParameters().get(1).getText());
+        // Uses DRIVER audience
+        verify(senderResolver).resolve(Audience.DRIVER, null);
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_normalizesZeroPrefixMobileNumber() throws java.io.IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0829991234", "Driver", java.math.BigDecimal.valueOf(50.00), "payout-p2");
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+        assertEquals("+27829991234", captor.getValue().getTo());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_fallbackDriverName_whenNameIsBlankOrNull() throws java.io.IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "", java.math.BigDecimal.valueOf(75.00), "payout-p3");
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+        var bodyComp = captor.getValue().getTemplate().getComponents().get(0);
+        assertEquals("Driver", bodyComp.getParameters().get(0).getText());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_amountFormattedToTwoDecimalPlaces() throws java.io.IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        // Integer amount should be formatted with .00
+        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(200), "payout-p4");
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+        var bodyComp = captor.getValue().getTemplate().getComponents().get(0);
+        assertEquals("200.00", bodyComp.getParameters().get(1).getText());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_senderThrows_doesNotRethrow() {
+        when(whatsAppService.sendMessage(anyString(), any())).thenThrow(new RuntimeException("simulated network error"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p5"));
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_cooldownActive_suppressesNotification() {
+        // insert throws DuplicateKeyException, existing record is fresh (<24h) → suppressed
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenThrow(new DuplicateKeyException("dup"));
+        var freshRecord = new PayoutNotificationCooldown(
+                "payout-p6:DRIVER_PAYOUT_COMPLETED",
+                new Date(System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(1)) // 1h ago — fresh
+        );
+        when(cooldownRepo.findById("payout-p6:DRIVER_PAYOUT_COMPLETED"))
+                .thenReturn(Optional.of(freshRecord));
+
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p6");
+
+        // Notification must NOT be sent
+        verify(whatsAppService, never()).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_cooldownAcquired_sendsNotification() throws java.io.IOException {
+        // insert succeeds → cooldown acquired → notification is sent
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("payout-p7:DRIVER_PAYOUT_COMPLETED", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p7");
+
+        verify(cooldownRepo).insert(any(PayoutNotificationCooldown.class));
+        verify(whatsAppService).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_twoDistinctPayouts_bothNotificationsAreSent() throws java.io.IOException {
+        // Two different payout IDs → distinct cooldown keys → both inserts succeed → both send
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p8a");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(75.00), "payout-p8b");
+
+        // Both notifications sent — per-payout cooldown key means same driver gets both
+        verify(whatsAppService, times(2)).sendMessage(anyString(), any());
+    }
 }

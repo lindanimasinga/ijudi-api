@@ -1,7 +1,10 @@
 package io.curiousoft.izinga.commons.notification
 
+import java.math.BigDecimal
+
 /**
- * Port for notifying users when payout generation cannot proceed due to missing profile data.
+ * Port for notifying users when payout generation cannot proceed due to missing profile data,
+ * and for notifying drivers when their payout completes.
  *
  * Defined in izinga-commons so that izinga-recon can accept it via constructor injection
  * without a compile-time coupling to izinga-messaging.
@@ -50,4 +53,28 @@ interface PayoutNotificationPort {
      * @param recipientId  the store's id — used for throttle key; must not be a phone number.
      */
     fun notifyStoreMissingBankDetails(mobileNumber: String, storeName: String, recipientId: String)
+
+    /**
+     * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
+     * to their bank account.
+     *
+     * Template: `driver_payout_completed` — UTILITY category, en, two BODY TEXT parameters:
+     *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
+     * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
+     *   to your bank account."
+     *
+     * Implementations MUST absorb all exceptions internally (log-and-swallow) so that any
+     * transient WhatsApp API failure never propagates to the payout status update path.
+     *
+     * Cooldown key is scoped per payout ([recipientId] = payout ID, not driver ID), so a driver
+     * completing two payouts within 24 hours receives both notifications. This is an intentional
+     * design decision (FEAT-001 ADR-032) — using the payout ID avoids the per-driver suppression
+     * tradeoff noted in the architect's review.
+     *
+     * @param mobileNumber normalised or raw mobile number of the driver.
+     * @param driverName   display name of the driver (or fallback "Driver").
+     * @param amountPaid   the total amount paid out in this payout.
+     * @param recipientId  the payout's id — used as the throttle key (per-payout, not per-driver).
+     */
+    fun notifyDriverPayoutCompleted(mobileNumber: String, driverName: String, amountPaid: BigDecimal, recipientId: String)
 }

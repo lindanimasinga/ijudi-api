@@ -76,6 +76,13 @@ class MessengerPayout(
     override var paid: Boolean = false
     var isPermEmployed: Boolean = false
 
+    /**
+     * FEAT-001: Point-in-time snapshot of the driver's mobile number, captured at payout creation.
+     * Used to send a WhatsApp completion notification when the payout stage transitions to COMPLETED.
+     * Stored on MessengerPayout only — Shop/Ambassador/ReferralPartner payout types do not need it.
+     */
+    var mobileNumber: String? = null
+
     override val total: BigDecimal get() = if (isPermEmployed) orders.sumOf { (it.tip ?: 0.00) }.toBigDecimal()
                                         else orders.sumOf { it.shippingData?.fee!! + (it.tip ?: 0.00) }.toBigDecimal()
 }
