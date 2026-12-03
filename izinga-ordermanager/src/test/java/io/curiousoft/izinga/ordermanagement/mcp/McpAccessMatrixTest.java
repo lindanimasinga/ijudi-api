@@ -250,7 +250,7 @@ class McpAccessMatrixTest {
         // Build real service instances (never mock the services themselves)
         userProfileService = new UserProfileService(
                 userProfileRepo, eventPublisher, userConfig,
-                icaAcceptanceLogRepo, referralCodeService);
+                icaAcceptanceLogRepo, referralCodeService, storeRepository);
 
         documentUploadMcpService = new DocumentUploadMcpService(
                 userProfileService, userConfig, documentUploadSessionRepo);

@@ -1,6 +1,7 @@
 package io.curiousoft.izinga.ordermanagement;
 
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo;
+import io.curiousoft.izinga.commons.repo.StoreRepository;
 import io.curiousoft.izinga.commons.repo.UserProfileRepo;
 import io.curiousoft.izinga.commons.security.AgentIdentityAuditService;
 import io.curiousoft.izinga.ordermanagement.mcp.DocumentUploadMcpController;
@@ -68,6 +69,7 @@ class McpConfigTest {
     @Mock private UserConfigService          userConfig;
     @Mock private IcaAcceptanceLogRepo       icaAcceptanceLogRepo;
     @Mock private ReferralCodeService        referralCodeService;
+    @Mock private StoreRepository            storeRepository;
     @Mock private AgentIdentityAuditService  agentIdentityAuditService;
 
     @Mock private OrderServiceImpl           orderService;
@@ -87,7 +89,7 @@ class McpConfigTest {
     void setUp() {
         userProfileService = new UserProfileService(
                 userProfileRepo, eventPublisher, userConfig,
-                icaAcceptanceLogRepo, referralCodeService);
+                icaAcceptanceLogRepo, referralCodeService, storeRepository);
         mcpConfig = new McpConfig();
     }
 

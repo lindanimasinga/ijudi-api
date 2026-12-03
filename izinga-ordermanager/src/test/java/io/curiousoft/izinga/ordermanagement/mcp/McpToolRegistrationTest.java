@@ -3,6 +3,7 @@ package io.curiousoft.izinga.ordermanagement.mcp;
 import io.curiousoft.izinga.commons.model.ProfileRoles;
 import io.curiousoft.izinga.commons.model.UserProfile;
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo;
+import io.curiousoft.izinga.commons.repo.StoreRepository;
 import io.curiousoft.izinga.commons.repo.UserProfileRepo;
 import io.curiousoft.izinga.commons.security.AgentIdentityAuditService;
 import io.curiousoft.izinga.ordermanagement.McpConfig;
@@ -95,6 +96,8 @@ class McpToolRegistrationTest {
     @Mock
     private ReferralCodeService referralCodeService;
     @Mock
+    private StoreRepository storeRepository;
+    @Mock
     private DocumentUploadMcpService documentUploadMcpService;
     @Mock
     private McpOrderService mcpOrderService;
@@ -105,7 +108,7 @@ class McpToolRegistrationTest {
 
     @BeforeEach
     void setUp() {
-        userProfileService = new UserProfileService(userProfileRepo, eventPublisher, userConfig, icaAcceptanceLogRepo, referralCodeService);
+        userProfileService = new UserProfileService(userProfileRepo, eventPublisher, userConfig, icaAcceptanceLogRepo, referralCodeService, storeRepository);
         mcpConfig = new McpConfig();
         // ADR-026 Phase 1-4: wire all real controllers so their tool definitions are registered.
         McpCaller mcpCaller = new McpCaller(userProfileRepo);
