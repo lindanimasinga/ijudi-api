@@ -394,7 +394,54 @@ class UserProfileServiceAuthorizationTest {
             service.update("user-A", body, "user-A", authorities("MESSENGER"))
         }
         assertEquals(HttpStatus.FORBIDDEN, ex.statusCode)
-        assertEquals("self-assignment of ADMIN role not permitted", ex.reason)
+        assertEquals("self-assignment of privileged role not permitted", ex.reason)
+        // role must NOT have been written to the placeholder
+        assertNull(placeholder.role)
+    }
+
+    @Test
+    fun `OTP placeholder completion blocks self-assignment of STORE_ADMIN role`() {
+        val placeholder = makeUser("user-A", role = null)
+        `when`(userProfileRepo.findById("user-A")).thenReturn(Optional.of(placeholder))
+
+        val body = makeUser("user-A", ProfileRoles.STORE_ADMIN)
+
+        val ex = assertThrows(ResponseStatusException::class.java) {
+            service.update("user-A", body, "user-A", authorities("MESSENGER"))
+        }
+        assertEquals(HttpStatus.FORBIDDEN, ex.statusCode)
+        assertEquals("self-assignment of privileged role not permitted", ex.reason)
+        // role must NOT have been written to the placeholder
+        assertNull(placeholder.role)
+    }
+
+    @Test
+    fun `OTP placeholder completion blocks self-assignment of MESSENGER_ADMIN role`() {
+        val placeholder = makeUser("user-A", role = null)
+        `when`(userProfileRepo.findById("user-A")).thenReturn(Optional.of(placeholder))
+
+        val body = makeUser("user-A", ProfileRoles.MESSENGER_ADMIN)
+
+        val ex = assertThrows(ResponseStatusException::class.java) {
+            service.update("user-A", body, "user-A", authorities("MESSENGER"))
+        }
+        assertEquals(HttpStatus.FORBIDDEN, ex.statusCode)
+        assertEquals("self-assignment of privileged role not permitted", ex.reason)
+        // role must NOT have been written to the placeholder
+        assertNull(placeholder.role)
+    }
+
+    @Test
+    fun `OTP placeholder completion allows first-time assignment of CUSTOMER role (non-privileged positive path)`() {
+        val placeholder = makeUser("user-A", role = null)
+        `when`(userProfileRepo.findById("user-A")).thenReturn(Optional.of(placeholder))
+        `when`(userProfileRepo.save(org.mockito.ArgumentMatchers.any(UserProfile::class.java))).thenReturn(placeholder)
+
+        val body = makeUser("user-A", ProfileRoles.CUSTOMER)
+
+        // Should NOT throw — CUSTOMER is not a privileged role
+        val result = service.update("user-A", body, "user-A", authorities("CUSTOMER"))
+        assertNotNull(result)
     }
 
     // ── TRAP 1: Role echo-back (body.role == persisted.role) always passes ────────────

@@ -183,10 +183,15 @@ class UserProfileService(
         // TRAP 2 — OTP placeholder completion: when persisted.role == null and caller is self,
         // the user is completing their own registration (placeholder profile was created during
         // WhatsApp OTP verification). This is a first-time role ASSIGNMENT, not a role CHANGE.
-        // Allow any non-privileged role; self-assigning ADMIN on a placeholder is blocked.
+        // Allow any non-privileged role; self-assigning any privileged role is blocked.
+        // Privileged roles are granted server-side by dedicated flows:
+        //   STORE_ADMIN  → StoreService.createNewStore() sets it after store creation
+        //   MESSENGER_ADMIN → granted by an ADMIN via a separate admin flow
+        //   ADMIN        → no self-service path at all
         if (persisted.role == null && isSelf) {
-            if (profile.role == ProfileRoles.ADMIN) {
-                throw ResponseStatusException(HttpStatus.FORBIDDEN, "self-assignment of ADMIN role not permitted")
+            val privileged = setOf(ProfileRoles.ADMIN, ProfileRoles.STORE_ADMIN, ProfileRoles.MESSENGER_ADMIN)
+            if (profile.role in privileged) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "self-assignment of privileged role not permitted")
             }
             // Otherwise allow — OTP placeholder completion with a non-privileged role passes through
         } else if (profile.role != null && profile.role != persisted.role) {
