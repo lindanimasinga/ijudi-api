@@ -110,6 +110,7 @@ class UserController(
     }
 
     @GetMapping(value = ["/pending-approvals"], produces = ["application/json"])
+    @PreAuthorize("hasRole('ADMIN')")
     fun pendingApprovals(): ResponseEntity<List<UserProfile>> {
         logger.info("Pending approvals request received")
         val pending = profileService.pendingAproval()
@@ -202,6 +203,7 @@ class UserController(
     }
 
     @DeleteMapping(value = ["/{id}"], produces = ["application/json"])
+    @PreAuthorize("hasRole('ADMIN')")
     fun deleteUser(@PathVariable id: String?): ResponseEntity<*> {
         logger.info("Delete user request for id={}", id)
         profileService.delete(id!!)
