@@ -3,6 +3,7 @@ package io.curiousoft.izinga.usermanagement.users
 import io.curiousoft.izinga.commons.model.ProfileRoles
 import io.curiousoft.izinga.commons.model.UserProfile
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo
+import io.curiousoft.izinga.commons.repo.StoreRepository
 import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.commons.security.AgentIdentityAuditService
 import io.curiousoft.izinga.usermanagement.referral.ReferralCodeService
@@ -41,6 +42,9 @@ class AmbassadorIdValidationTest {
     lateinit var referralCodeService: ReferralCodeService
 
     @Mock
+    lateinit var storeRepository: StoreRepository
+
+    @Mock
     lateinit var agentIdentityAuditService: AgentIdentityAuditService
 
     lateinit var profileService: UserProfileService
@@ -48,7 +52,7 @@ class AmbassadorIdValidationTest {
     @BeforeEach
     fun setUp() {
         `when`(userConfigService.findAll()).thenReturn(emptyList())
-        profileService = UserProfileService(userProfileRepo, eventPublisher, userConfigService, icaAcceptanceLogRepo, referralCodeService)
+        profileService = UserProfileService(userProfileRepo, eventPublisher, userConfigService, icaAcceptanceLogRepo, referralCodeService, storeRepository)
     }
 
     private fun buildNewUser(ambassadorId: String? = null): UserProfile {

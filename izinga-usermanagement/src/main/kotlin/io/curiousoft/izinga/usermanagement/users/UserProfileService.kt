@@ -7,6 +7,7 @@ import io.curiousoft.izinga.commons.model.ProfileRoles
 import io.curiousoft.izinga.commons.model.StoreType
 import io.curiousoft.izinga.commons.model.UserProfile
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo
+import io.curiousoft.izinga.commons.repo.StoreRepository
 import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.usermanagement.referral.ReferralCodeService
 import io.curiousoft.izinga.usermanagement.userconfig.FieldSpec
@@ -16,9 +17,12 @@ import lombok.extern.slf4j.Slf4j
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
+import org.springframework.security.core.GrantedAuthority
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.TimeZone
 import java.util.stream.Collectors
 import java.util.stream.Stream
 
@@ -29,6 +33,7 @@ class UserProfileService(
     userConfigService: UserConfigService,
     private val icaAcceptanceLogRepo: IcaAcceptanceLogRepo,
     private val referralCodeService: ReferralCodeService,
+    private val storeRepository: StoreRepository,
 ) : ProfileServiceImpl<UserProfileRepo, UserProfile>(userProfileRepo, eventPublisher) {
 
     private val log = LoggerFactory.getLogger(UserProfileService::class.java)
@@ -136,6 +141,150 @@ class UserProfileService(
         }
 
         return super.create(profile)
+    }
+
+    /**
+     * SEC-B01 / ADR-037 — L3 field-level authorization enforcement for PATCH /user/{id}.
+     *
+     * This overload is called by UserController.update() after L1 (@PreAuthorize) and L2
+     * (SecurityConfig filter chain) have already verified the caller is authenticated and
+     * authorized at the coarse level. This method applies fine-grained field-level rules
+     * against the PERSISTED document before delegating to the existing update(profileId, profile)
+     * overload which handles RP-011 referral attribution and ICA audit log insertion.
+     *
+     * IMPORTANT — no-op / echo-back rule: ALL field checks compare the REQUESTED value against
+     * the PERSISTED value. A field present in the request body with the same value as persisted
+     * is always a no-op and must never be rejected. This is required because every known frontend
+     * caller (izinga-onboarding, ijudi Flutter app, cs-lifestyle) sends the entire profile object
+     * as the PATCH body, not a sparse patch. A naive "field present in body → reject" check would
+     * break every approval flow.
+     *
+     * @param profileId  Mongo document id of the profile to update.
+     * @param profile    Request-body profile as deserialized by Spring MVC.
+     * @param callerId   authentication.name from the Spring Security context (== Mongo doc id == Firebase UID).
+     * @param callerAuthorities  authentication.authorities from the Spring Security context.
+     */
+    @Throws(Exception::class)
+    fun update(
+        profileId: String,
+        profile: UserProfile,
+        callerId: String,
+        callerAuthorities: Collection<GrantedAuthority>
+    ): UserProfile {
+        val isAdmin = callerAuthorities.any { it.authority == "ROLE_ADMIN" }
+        val isStoreAdmin = callerAuthorities.any { it.authority == "ROLE_STORE_ADMIN" }
+        val isMessengerAdmin = callerAuthorities.any { it.authority == "ROLE_MESSENGER_ADMIN" }
+        val isSelf = callerId == profileId
+
+        val persisted = userProfileRepo.findById(profileId).orElse(null)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "User not found")
+
+        // ---- Role change check ----
+        // TRAP 2 — OTP placeholder completion: when persisted.role == null and caller is self,
+        // the user is completing their own registration (placeholder profile was created during
+        // WhatsApp OTP verification). This is a first-time role ASSIGNMENT, not a role CHANGE.
+        // Allow any non-privileged role; self-assigning ADMIN on a placeholder is blocked.
+        if (persisted.role == null && isSelf) {
+            if (profile.role == ProfileRoles.ADMIN) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "self-assignment of ADMIN role not permitted")
+            }
+            // Otherwise allow — OTP placeholder completion with a non-privileged role passes through
+        } else if (profile.role != null && profile.role != persisted.role) {
+            // Actual role change detected (body differs from persisted, persisted is not null)
+            if (!isAdmin || isSelf) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "role change not permitted")
+            }
+            // ADMIN changing another user's role: ALLOW — passes through
+        }
+
+        // For non-ADMIN callers (or ADMIN self-edit), restore role from persisted so the
+        // BeanUtils copy in the delegate does not propagate an echo-back null-wipe.
+        // For placeholder completion (persisted.role == null, isSelf), leave profile.role
+        // as-is so the first-time role assignment is persisted.
+        if (persisted.role != null && (!isAdmin || isSelf)) {
+            profile.role = persisted.role
+        }
+
+        // ---- profileApproved check ----
+        val requestingApproval = profile.profileApproved == true && persisted.profileApproved != true
+        val requestingDeApproval = profile.profileApproved == false && persisted.profileApproved == true
+        if (requestingApproval || requestingDeApproval) {
+            if (isSelf) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "self-approval not permitted")
+            }
+            if (!isAdmin) {
+                when {
+                    isStoreAdmin && requestingApproval -> {
+                        val targetStoreId = persisted.tag["storeId"]
+                        val callerStoreIds = storeRepository.findByOwnerId(callerId)?.mapNotNull { it.id } ?: emptyList()
+                        if (targetStoreId.isNullOrBlank() || !callerStoreIds.contains(targetStoreId)) {
+                            throw ResponseStatusException(HttpStatus.FORBIDDEN, "not authorized to approve this user")
+                        }
+                    }
+                    isMessengerAdmin && requestingApproval -> {
+                        val targetMessengerAdminId = persisted.tag["messengerAdminId"]
+                        if (targetMessengerAdminId != callerId) {
+                            throw ResponseStatusException(HttpStatus.FORBIDDEN, "not authorized to approve this user")
+                        }
+                    }
+                    else -> throw ResponseStatusException(HttpStatus.FORBIDDEN, "approval not permitted for this role")
+                }
+            }
+            // Set profileApprovedDate server-side on approved=true transition
+            if (requestingApproval) {
+                val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                profile.profileApprovedDate = sdf.format(Date())
+            }
+        } else {
+            // Non-admin cross-user gate: STORE_ADMIN and MESSENGER_ADMIN may ONLY make
+            // approval or de-approval changes. Any other cross-user patch that doesn't flip
+            // profileApproved is blocked — these roles must not edit arbitrary profile fields.
+            // ADMIN and self-edits always pass through.
+            if (!isSelf && !isAdmin) {
+                throw ResponseStatusException(HttpStatus.FORBIDDEN, "approval not permitted for this role")
+            }
+            // Not an approval or de-approval action — always restore profileApprovedDate from persisted
+            profile.profileApprovedDate = persisted.profileApprovedDate
+        }
+
+        // ---- ICA fields: self-only (Legal condition 3) ----
+        // Cross-user ICA field writes are silently restored from persisted rather than 403'd,
+        // to avoid breaking callers that send full profile objects with the user's existing
+        // ICA values. This prevents ICA acceptance forgery while remaining compatible with the
+        // pending-approvals flow (AC-10).
+        if (!isSelf) {
+            profile.icaAccepted = persisted.icaAccepted
+            profile.icaAcceptedDate = persisted.icaAcceptedDate
+            profile.icaVersion = persisted.icaVersion
+        }
+
+        // ---- Always-immutable fields — restore from persisted regardless of caller ----
+        profile.mobileNumber = persisted.mobileNumber   // phone changes require OTP flow
+        profile.id = persisted.id                       // primary key must never change
+        // Restore crminalCheckData.criminalCheckPass specifically — it is a safety control
+        if (persisted.crminalCheckData != null) {
+            if (profile.crminalCheckData == null) {
+                profile.crminalCheckData = persisted.crminalCheckData
+            } else {
+                profile.crminalCheckData!!.criminalCheckPass = persisted.crminalCheckData!!.criminalCheckPass
+            }
+        }
+
+        // ---- ambassadorId: self-writable only while unset (registration attribution) ----
+        // Once set, ambassadorId is locked — commission attribution must not change post-registration.
+        if (persisted.ambassadorId != null) {
+            profile.ambassadorId = persisted.ambassadorId
+        }
+
+        // ---- bank: self or ADMIN may write; STORE_ADMIN/MESSENGER_ADMIN cross-user: deny ----
+        // Fine-grained: only non-approval fields are restricted here; approval itself is handled above.
+        if (!isSelf && !isAdmin) {
+            profile.bank = persisted.bank
+        }
+
+        // Delegate to existing update() which applies RP-011 referral attribution and ICA audit log
+        return update(profileId, profile)
     }
 
     @Throws(Exception::class)

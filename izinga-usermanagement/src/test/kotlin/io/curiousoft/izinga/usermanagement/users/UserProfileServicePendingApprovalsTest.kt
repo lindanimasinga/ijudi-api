@@ -3,6 +3,7 @@ package io.curiousoft.izinga.usermanagement.users
 import io.curiousoft.izinga.commons.model.ProfileRoles
 import io.curiousoft.izinga.commons.model.UserProfile
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo
+import io.curiousoft.izinga.commons.repo.StoreRepository
 import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.commons.security.AgentIdentityAuditService
 import io.curiousoft.izinga.usermanagement.referral.ReferralCodeService
@@ -39,6 +40,7 @@ class UserProfileServicePendingApprovalsTest {
     @Mock lateinit var userConfigService: UserConfigService
     @Mock lateinit var icaAcceptanceLogRepo: IcaAcceptanceLogRepo
     @Mock lateinit var referralCodeService: ReferralCodeService
+    @Mock lateinit var storeRepository: StoreRepository
     @Mock lateinit var agentIdentityAuditService: AgentIdentityAuditService
 
     @InjectMocks

@@ -187,7 +187,7 @@ class McpToolContractSnapshotTest {
         // will cause this setup to break or produce different tool definitions.
         UserProfileService userProfileService = new UserProfileService(
                 userProfileRepo, eventPublisher, userConfig,
-                icaAcceptanceLogRepo, referralCodeService);
+                icaAcceptanceLogRepo, referralCodeService, storeRepository);
 
         // ADR-026 Phase 1: 3-param constructor (agentIdentityAuditService removed from service)
         DocumentUploadMcpService documentUploadMcpService = new DocumentUploadMcpService(

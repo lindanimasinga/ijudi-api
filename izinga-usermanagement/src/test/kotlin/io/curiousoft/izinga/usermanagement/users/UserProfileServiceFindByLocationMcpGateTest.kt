@@ -4,6 +4,7 @@ import io.curiousoft.izinga.commons.model.ProfileRoles
 import io.curiousoft.izinga.commons.model.StoreType
 import io.curiousoft.izinga.commons.model.UserProfile
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo
+import io.curiousoft.izinga.commons.repo.StoreRepository
 import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.commons.security.AgentIdentityAuditService
 import io.curiousoft.izinga.commons.security.CallerIdentityContext
@@ -34,6 +35,7 @@ class UserProfileServiceFindByLocationMcpGateTest {
     @Mock private lateinit var userConfigService: UserConfigService
     @Mock private lateinit var icaAcceptanceLogRepo: IcaAcceptanceLogRepo
     @Mock private lateinit var referralCodeService: ReferralCodeService
+    @Mock private lateinit var storeRepository: StoreRepository
     @Mock private lateinit var agentIdentityAuditService: AgentIdentityAuditService
 
     private lateinit var service: UserProfileService
@@ -49,7 +51,7 @@ class UserProfileServiceFindByLocationMcpGateTest {
         `when`(userConfigService.findAll()).thenReturn(emptyList())
         service = UserProfileService(
             userProfileRepo, eventPublisher, userConfigService,
-            icaAcceptanceLogRepo, referralCodeService
+            icaAcceptanceLogRepo, referralCodeService, storeRepository
         )
     }
 
