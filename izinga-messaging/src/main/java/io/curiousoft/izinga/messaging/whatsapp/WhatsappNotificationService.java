@@ -838,6 +838,71 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
     }
 
     /**
+     * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
+     * to their bank account.
+     *
+     * Template: {@code driver_payout_completed} — UTILITY category, en, two BODY TEXT parameters:
+     *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
+     * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
+     *   to your bank account."
+     *
+     * Cooldown key is per-payout (uses payout ID as {@code recipientId}) so a driver with two
+     * completed payouts within 24h receives both notifications (ADR-032 accepted tradeoff).
+     *
+     * IMPORTANT: Template submission to Meta Business Manager is a PO/product action.
+     * Until approved, the Meta API call will fail with "template not found" — the catch absorbs this.
+     */
+    @Override
+    public void notifyDriverPayoutCompleted(@org.jetbrains.annotations.NotNull String mobileNumber,
+                                            @org.jetbrains.annotations.NotNull String driverName,
+                                            @org.jetbrains.annotations.NotNull java.math.BigDecimal amountPaid,
+                                            @org.jetbrains.annotations.NotNull String recipientId) {
+        // ADR-028: throttle — at most one notification per payout ID (per-payout cooldown key)
+        if (!acquireCooldown(recipientId + ":DRIVER_PAYOUT_COMPLETED")) {
+            return; // suppressed — cooldown active (edge case: same payout processed twice)
+        }
+        try {
+            if (mobileNumber.isBlank()) {
+                LOGGER.warn("notifyDriverPayoutCompleted: mobileNumber is blank for payout {} — skipping", recipientId);
+                return;
+            }
+
+            String to = mobileNumber.startsWith("0") ? mobileNumber.replaceFirst("0", "+27") : mobileNumber;
+            String safeDriverName = (driverName != null && !driverName.isBlank()) ? driverName : "Driver";
+            String formattedAmount = amountPaid.setScale(2, RoundingMode.HALF_UP).toPlainString();
+
+            var nameParam = new WhatsappTemplateRequest.Parameter();
+            nameParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+            nameParam.setText(safeDriverName);
+
+            var amountParam = new WhatsappTemplateRequest.Parameter();
+            amountParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+            amountParam.setText(formattedAmount);
+
+            var bodyComponent = new WhatsappTemplateRequest.Component();
+            bodyComponent.setType(WhatsappTemplateRequest.ComponentType.BODY);
+            bodyComponent.setParameters(List.of(nameParam, amountParam));
+
+            var language = new WhatsappTemplateRequest.Language();
+            language.setCode("en");
+
+            var template = new WhatsappTemplateRequest.Template();
+            template.setName("driver_payout_completed");
+            template.setLanguage(language);
+            template.setComponents(List.of(bodyComponent));
+
+            WhatsappTemplateRequest request = new WhatsappTemplateRequest();
+            request.setTo(to);
+            request.setTemplate(template);
+            whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), request).execute();
+            LOGGER.info("Sent driver payout completed notification for payout {}", recipientId);
+        } catch (Exception e) {
+            LOGGER.error("Failed to send driver payout completed notification for payout {}: {}",
+                    recipientId, e.getMessage(), e);
+        }
+    }
+
+    /**
      * ADR-028: Acquires a notification cooldown slot for the given key.
      *
      * <p>Returns {@code true} if the notification should be sent (cooldown acquired or stale).
