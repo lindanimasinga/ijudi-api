@@ -18,7 +18,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import okhttp3.MediaType;
+import okhttp3.ResponseBody;
 import retrofit2.Call;
+import retrofit2.Response;
 
 import java.io.IOException;
 import java.util.Date;
@@ -55,11 +58,15 @@ class WhatsappNotificationServiceTest {
     private WhatsappNotificationService serviceWithCooldown;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws IOException {
         // REQ-08: service uses senderResolver, not whatsappConfig.phoneId() directly.
         // lenient() prevents UnnecessaryStubbingException in tests whose code paths exit
         // before reaching senderResolver.resolve (e.g. blank-mobile early-return tests).
         lenient().when(senderResolver.resolve(any(Audience.class), any())).thenReturn("testPhoneId");
+        // Default callMock.execute() returns a successful Retrofit response so that tests which
+        // only care about the request structure do not hit the error branch inadvertently.
+        // doReturn() form avoids the compiler's checked-exception complaint from Call.execute().
+        lenient().doReturn(Response.success(new WhatsappTemplateResponse())).when(callMock).execute();
         // ADR-028: pass null for cooldown repo — existing tests run with no-throttle mode.
         service = new WhatsappNotificationService(whatsAppService, whatsappConfig, new ObjectMapper(), "https://video.url", senderResolver, null);
         // ADR-028: service with wired cooldown repo for throttle tests.
@@ -602,7 +609,7 @@ class WhatsappNotificationServiceTest {
         WhatsappTemplateRequest request = captor.getValue();
         // 0-prefix normalised to +27
         assertEquals("+27821234567", request.getTo());
-        assertEquals("driver_payout_completed", request.getTemplate().getName());
+        assertEquals("driver_payout_completed_v2", request.getTemplate().getName());
         assertEquals("en", request.getTemplate().getLanguage().getCode());
         var bodyComp = request.getTemplate().getComponents().get(0);
         assertEquals(WhatsappTemplateRequest.ComponentType.BODY, bodyComp.getType());
@@ -699,5 +706,22 @@ class WhatsappNotificationServiceTest {
 
         // Both notifications sent — per-payout cooldown key means same driver gets both
         verify(whatsAppService, times(2)).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void notifyDriverPayoutCompleted_metaApiReturnsErrorResponse_doesNotThrowAndStillCallsExecute() throws IOException {
+        // Cover the new success-logging fix branch: Meta returns a non-2xx HTTP response
+        // (e.g. 400 "template not found") — no exception must escape and execute() must be called.
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        var errorBody = ResponseBody.create(MediaType.parse("application/json"),
+                "{\"error\":{\"message\":\"Template not found\",\"code\":132001}}");
+        when(callMock.execute()).thenReturn(Response.error(400, errorBody));
+
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p9"));
+
+        // The send was still attempted and execute() was called
+        verify(whatsAppService).sendMessage(anyString(), any());
+        verify(callMock).execute();
     }
 }
