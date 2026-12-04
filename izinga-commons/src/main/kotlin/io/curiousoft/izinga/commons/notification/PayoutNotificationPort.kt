@@ -58,10 +58,13 @@ interface PayoutNotificationPort {
      * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
      * to their bank account.
      *
-     * Template: `driver_payout_completed` — UTILITY category, en, two BODY TEXT parameters:
+     * Template: `driver_payout_completed_v2` — UTILITY category, en, two BODY TEXT parameters:
      *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
      * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
      *   to your bank account."
+     * Note: `driver_payout_completed` (v1) was deactivated on Meta due to a Cloud API rejection
+     *   bug (Meta error #132001 "template does not exist in translation") despite showing "Active"
+     *   in Business Manager. This v2 template replaces it with identical body text and parameters.
      *
      * Implementations MUST absorb all exceptions internally (log-and-swallow) so that any
      * transient WhatsApp API failure never propagates to the payout status update path.

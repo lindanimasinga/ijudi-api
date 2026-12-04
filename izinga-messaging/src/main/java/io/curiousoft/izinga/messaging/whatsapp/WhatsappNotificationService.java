@@ -841,16 +841,17 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
      * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
      * to their bank account.
      *
-     * Template: {@code driver_payout_completed} — UTILITY category, en, two BODY TEXT parameters:
+     * Template: {@code driver_payout_completed_v2} — UTILITY category, en, two BODY TEXT parameters:
      *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
      * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
      *   to your bank account."
      *
+     * Note: {@code driver_payout_completed} (v1) was deactivated due to a Meta Cloud API bug
+     * (error #132001) that rejected sends even though the template appeared "Active" in Business
+     * Manager.  {@code driver_payout_completed_v2} is the replacement with identical body content.
+     *
      * Cooldown key is per-payout (uses payout ID as {@code recipientId}) so a driver with two
      * completed payouts within 24h receives both notifications (ADR-032 accepted tradeoff).
-     *
-     * IMPORTANT: Template submission to Meta Business Manager is a PO/product action.
-     * Until approved, the Meta API call will fail with "template not found" — the catch absorbs this.
      */
     @Override
     public void notifyDriverPayoutCompleted(@org.jetbrains.annotations.NotNull String mobileNumber,
@@ -887,15 +888,26 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             language.setCode("en");
 
             var template = new WhatsappTemplateRequest.Template();
-            template.setName("driver_payout_completed");
+            template.setName("driver_payout_completed_v2");
             template.setLanguage(language);
             template.setComponents(List.of(bodyComponent));
 
             WhatsappTemplateRequest request = new WhatsappTemplateRequest();
             request.setTo(to);
             request.setTemplate(template);
-            whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), request).execute();
-            LOGGER.info("Sent driver payout completed notification for payout {}", recipientId);
+            var response = whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), request).execute();
+            if (response.isSuccessful()) {
+                LOGGER.info("Sent driver payout completed notification for payout {}", recipientId);
+            } else {
+                String errorBody = "(unreadable)";
+                try {
+                    errorBody = response.errorBody() != null ? response.errorBody().string() : "(no body)";
+                } catch (IOException ignored) {
+                    // errorBody already set to "(unreadable)"
+                }
+                LOGGER.error("Driver payout completed notification rejected by Meta API for payout {} — HTTP {}: {}",
+                        recipientId, response.code(), errorBody);
+            }
         } catch (Exception e) {
             LOGGER.error("Failed to send driver payout completed notification for payout {}: {}",
                     recipientId, e.getMessage(), e);
