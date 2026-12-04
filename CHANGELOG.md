@@ -1,8 +1,79 @@
 # Changelog
 
+## [1.19.0] — 2026-12-04
+
+**Status:** Release branch `release/1.19.0` cut from `develop` @ `7bc4d4c6` on 2026-12-04. Pending merge to `master`.
+
+**Release type:** Feature (P2 — new functionality) with security patch bundled
+
+**Summary:** Adds driver payout completion WhatsApp notification via the `driver_payout_completed_v2` template (FEAT-001), closes BREACH-2026-002 (unauthenticated `PATCH /user/{id}` privilege-escalation and two related endpoint exposure issues), and fixes a silent wallet-balance event suppression bug (BUG-003). Live end-to-end UAT verified on 2026-12-04 (payout QJWJD, HTTP 200 from Meta Graph API, template accepted).
+
+### Changes
+
+- [NEW] `feat(FEAT-001)`: Driver payout completion WhatsApp notification. When a `MessengerPayout` transitions to COMPLETED (`paid=true`), the system sends the `driver_payout_completed_v2` WhatsApp template to the driver's registered mobile number. Template parameters: `{{1}}` = driver name, `{{2}}` = amount formatted to 2 decimal places (HALF_UP). ADR-032 cooldown throttle keyed on `payout.id` (per-payout, so a driver completing two separate payouts within 24h receives both notifications). Null/blank mobile guard logs and swallows. Exception-swallow contract preserved — no exception propagates to the payout status update path. (commit `577abf73`, ADR-032)
+- [NEW] `feat(FEAT-001)`: Mobile number snapshot on `MessengerPayout`. `ReconServiceImpl.generatePayoutForMessengerAndOrder()` now snapshots the driver's mobile number into `Payout.mobileNumber` at payout creation time. Backfill runs on all PENDING payouts where `mobileNumber` is null — a driver's mobile is captured before payout completion fires. (commit `577abf73`)
+- [FIX] `fix(FEAT-001)`: Template WABA correction — `driver_payout_completed` v1 was approved under the wrong Meta WhatsApp Business Account (WABA). A new template `driver_payout_completed_v2` (identical UTILITY body, two TEXT params) was submitted and approved under the correct "iZinga" WABA (ID 1938989483522995). Live-fire verified end-to-end on 2026-12-04: payout QJWJD, HTTP 200, Meta status "accepted", `WhatsappNotificationService` logged "Sent driver payout completed notification for payout QJWJD". (commit `b7b75ee5`)
+- [FIX] `fix(FEAT-001)`: Success-logging bug in `notifyDriverPayoutCompleted()` — the method previously logged "Sent" even when Meta returned a non-2xx error response. Now captures the HTTP response object, logs success only on `response.isSuccessful()`, and logs an error with HTTP status code and error body otherwise. ADR-032 exception-swallow contract preserved. (commit `b7b75ee5`)
+- [FIX] `fix(BUG-003)`: `OrderPayoutEventHandler` wrong ID comparison — the filter compared `payout.getToId()` against `order.getId()` (the order ID), but `Payout.toId` holds a user/messenger ID. The filter never matched, so `PayoutBalanceUpdatedEvent` (which pushes the driver's updated wallet balance to their Apple/Google Wallet pass) was never fired. Fixed to compare against `order.getShippingData().getMessengerId()`. Null guards added for `null` shippingData / messengerId (logs warning, returns early instead of NPE). (commit `a74990c6`)
+- [FIX] `fix(BREACH-2026-002)` (ADR-037): Three-layer authentication and field-level authorization fix for `PATCH /user/{id}`. L2 — `SecurityConfig.java`: adds `.requestMatchers(PATCH, "/user/*").authenticated()` to block unauthenticated calls at the filter-chain level. L1 — `UserController.kt`: adds `@PreAuthorize("authentication.name == #id or hasAnyRole('ADMIN','STORE_ADMIN','MESSENGER_ADMIN')")`. L3 — `UserProfileService.kt`: new 4-param `update()` overload with field-level enforcement: role changes blocked for non-ADMIN callers; self-approval blocked for all roles including ADMIN; `STORE_ADMIN`/`MESSENGER_ADMIN` scope-checked; ICA fields self-only; `phone`/`id` always restored from persisted; `criminalCheckPass` restored from persisted. (commits `4ad5b15f`, `f34fea93`, `caadd7fe`, ADR-037)
+- [FIX] `fix(BREACH-2026-002)`: Block `STORE_ADMIN` + `MESSENGER_ADMIN` self-assignment in OTP placeholder completion path. A WhatsApp-registered placeholder user (`role=null`) could previously self-assign `STORE_ADMIN` or `MESSENGER_ADMIN`, gaining those Spring Security authorities on the next request. The privileged-role set now includes all three: `ADMIN`, `STORE_ADMIN`, `MESSENGER_ADMIN`. (commit `f34fea93`)
+- [FIX] `fix(BREACH-2026-002)`: Add `ADMIN`-only guards to `DELETE /user/{id}` and `GET /user/pending-approvals`. Both endpoints were missing `@PreAuthorize` and were accessible to any authenticated caller — `DELETE` exposed permanent data loss risk; `GET` exposed PII (names, phones, roles of all pending registrations). Both now require `hasRole('ADMIN')`. (commit `caadd7fe`)
+
+### Breaking changes
+
+Partial — security: `PATCH /user/{id}`, `DELETE /user/{id}`, and `GET /user/pending-approvals` now require authentication and appropriate role. Any unauthenticated or insufficiently authorized caller will receive 401/403 instead of 200. These are security fixes for endpoints that were incorrectly open; no legitimate production client flow uses them unauthenticated or cross-user. All three iZinga frontend apps (`cs-lifestyle`, `furniture-delivery-app`, `izinga-onboarding`) call `PATCH /user/{id}` only on the authenticated user's own profile — this is unaffected.
+
+### Deployment sequence
+
+1. `ijudi-api` only — no frontend deploy required. All changes are backend-only: event-driven WhatsApp notification, event handler ID fix, and security layer additions. No REST endpoint shapes, response models, or MCP tool names changed.
+2. Deploy = `git flow release finish` push to `master`, which triggers `.github/workflows/aws-ecr-push.yml`: build + tests, ECR push, then ECS rolling deploy.
+3. **Do NOT open a pull request from `release/1.19.0` to `master`.** The workflow also triggers on `pull_request` to `master` and would deploy the PR head to production immediately.
+4. Preferred window: 05:00–07:00 SAST.
+
+### Rollback steps
+
+1. Redeploy the `v1.18.1` artifact (tag `1.18.1` on `master`) via ECS rolling deploy. This re-exposes BREACH-2026-002 — treat rollback as a P0 security incident and notify Lindani immediately.
+2. Driver payout WhatsApp notifications will stop on rollback — no driver data is lost.
+3. Apple/Google Wallet balance events (BUG-003 fix) will regress — no data loss.
+4. Notify Lindani immediately with the reason for rollback and open a P0 security incident if rolling back to the vulnerable version.
+
+### Smoke test plan
+
+1. Complete a payout lifecycle for any driver with a mobile number on file: PENDING → PROCESSING → COMPLETED via admin recon dashboard. Expected: WhatsApp template message delivered to driver and "Sent driver payout completed notification for payout [ID]" in application logs. Confirms FEAT-001 end-to-end.
+2. Send `PATCH /user/{id}` with no auth header. Expected: HTTP 401. Confirms BREACH-2026-002 L2 (SecurityConfig filter-chain block).
+3. Send `PATCH /user/{id}` as an authenticated CUSTOMER trying to change `role` to `"ADMIN"`. Expected: HTTP 403. Confirms BREACH-2026-002 L3 (UserProfileService role-change guard).
+4. Send `PATCH /user/{id}` as the owner of the profile with a legitimate field update (e.g., `name`). Expected: HTTP 200 and name updated. Confirms normal self-update flow unaffected.
+5. Send `DELETE /user/{id}` as a non-ADMIN authenticated caller. Expected: HTTP 403. Send as ADMIN. Expected: HTTP 200. Confirms BREACH-2026-002 admin guard on DELETE.
+6. Send `GET /user/pending-approvals` as a CUSTOMER. Expected: HTTP 403. As ADMIN. Expected: HTTP 200. Confirms BREACH-2026-002 admin guard on pending-approvals.
+7. After payout COMPLETED event: check application logs for `PayoutBalanceUpdatedEvent` publish for the correct messenger ID. Confirms BUG-003 fix (wallet pass balance events now fire).
+
+### Post-deployment monitoring
+
+- **15 min**: Check logs for "Sent driver payout completed notification for payout" on first payout completion after deploy; confirm zero 500-errors on user endpoints; verify `connect=3s response=15s` OpenAI config still present in startup log.
+- **1 hour**: Confirm at least one `PayoutBalanceUpdatedEvent` fired for a completed payout (BUG-003 regression check); verify no auth bypass attempts succeed on `PATCH /user/{id}`.
+- **24 hours**: Growth & Analytics to monitor driver payout notification delivery rate and confirm Apple/Google Wallet balance updates are reaching drivers.
+
+### Known deferred issues (carry forward — do NOT fix in this release)
+
+1. **DEF-001 (FEAT-001)**: `WhatsappConfig.driverPhoneId` is declared in `WhatsappConfig.java` but never read by `WhatsappSenderResolver.resolve()`. DRIVER audience routes through the legacy fallback `phoneId` rather than a dedicated driver phone line. This was not blocking on this release because the legacy fallback phone number lives under the correct WABA. To be fixed in a future release with a targeted `DRIVER` audience branch in `WhatsappSenderResolver`.
+2. **DEF-002 (FEAT-001)**: `WhatsappLineAdminController`'s phone-number-active-toggle endpoint validates `phoneNumberId.length() <= 15`, which would reject a correctly-sized 16-digit Meta phone number ID. No impact on this release; fix in future hardening pass.
+
+### Gate citations
+
+- Code Review (Gate 1, all branches): PASS — commits were reviewed and merged to `develop` via FEAT-001 and BUG-002 branches (Gate 1 complete).
+- Security review (BREACH-2026-002): ADR-037 authored; Lindani Masinga reviewed the three-layer fix directly.
+- QA Gate 2 (Release Manager sign-off): PASS — real end-to-end UAT on `uat` profile, 2026-12-04. Payout QJWJD: tip order → Yoco payment finalise → payout lifecycle PENDING → PROCESSING → COMPLETED → WhatsApp send. HTTP 200 from Meta Graph API, template `driver_payout_completed_v2` accepted, message status "accepted". Full unit test suite: BUILD SUCCESS, 0 failures, 0 errors (Corretto 17, `./mvnw clean test`, 2026-12-04).
+- Product Owner sign-off: Lindani Masinga — direct dispatch 2026-12-04.
+
+### Process note — BREACH-2026-002 hotfix path deviation
+
+The `hotfix/BUG-002-patch-user-authz-complete` branch was merged to `develop` only, not to `master` directly as gitflow requires for hotfix branches. This is a Gate 1 / gitflow process deviation. The security fix is included in this release and will reach `master` via the v1.19.0 release. The deviation is noted here for the post-mortem. Future P0 security fixes must be merged to `master` first, then back-merged to `develop`, per the hotfix gitflow rule.
+
+---
+
 ## [1.18.1] — 2026-11-11
 
-**Status:** Release branch `release/1.18.1` cut from `develop` @ `259f8f31` on 2026-11-11. NOT yet merged to `master`. Waiting on gate items listed under "Gate citations".
+**Status:** Merged to `master` and deployed to production on 2026-11-11. Tag `1.18.1` on `master` @ `e8c6214d`.
 
 **Release type:** Patch (P1 — bug fixes, no new features)
 
