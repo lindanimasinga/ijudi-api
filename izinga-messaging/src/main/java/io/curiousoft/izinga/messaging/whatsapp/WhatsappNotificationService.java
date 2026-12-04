@@ -838,6 +838,83 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
     }
 
     /**
+     * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
+     * to their bank account.
+     *
+     * Template: {@code driver_payout_completed_v2} — UTILITY category, en, two BODY TEXT parameters:
+     *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
+     * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
+     *   to your bank account."
+     *
+     * Note: {@code driver_payout_completed} (v1) was deactivated due to a Meta Cloud API bug
+     * (error #132001) that rejected sends even though the template appeared "Active" in Business
+     * Manager.  {@code driver_payout_completed_v2} is the replacement with identical body content.
+     *
+     * Cooldown key is per-payout (uses payout ID as {@code recipientId}) so a driver with two
+     * completed payouts within 24h receives both notifications (ADR-032 accepted tradeoff).
+     */
+    @Override
+    public void notifyDriverPayoutCompleted(@org.jetbrains.annotations.NotNull String mobileNumber,
+                                            @org.jetbrains.annotations.NotNull String driverName,
+                                            @org.jetbrains.annotations.NotNull java.math.BigDecimal amountPaid,
+                                            @org.jetbrains.annotations.NotNull String recipientId) {
+        // ADR-028: throttle — at most one notification per payout ID (per-payout cooldown key)
+        if (!acquireCooldown(recipientId + ":DRIVER_PAYOUT_COMPLETED")) {
+            return; // suppressed — cooldown active (edge case: same payout processed twice)
+        }
+        try {
+            if (mobileNumber.isBlank()) {
+                LOGGER.warn("notifyDriverPayoutCompleted: mobileNumber is blank for payout {} — skipping", recipientId);
+                return;
+            }
+
+            String to = mobileNumber.startsWith("0") ? mobileNumber.replaceFirst("0", "+27") : mobileNumber;
+            String safeDriverName = (driverName != null && !driverName.isBlank()) ? driverName : "Driver";
+            String formattedAmount = amountPaid.setScale(2, RoundingMode.HALF_UP).toPlainString();
+
+            var nameParam = new WhatsappTemplateRequest.Parameter();
+            nameParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+            nameParam.setText(safeDriverName);
+
+            var amountParam = new WhatsappTemplateRequest.Parameter();
+            amountParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+            amountParam.setText(formattedAmount);
+
+            var bodyComponent = new WhatsappTemplateRequest.Component();
+            bodyComponent.setType(WhatsappTemplateRequest.ComponentType.BODY);
+            bodyComponent.setParameters(List.of(nameParam, amountParam));
+
+            var language = new WhatsappTemplateRequest.Language();
+            language.setCode("en");
+
+            var template = new WhatsappTemplateRequest.Template();
+            template.setName("driver_payout_completed_v2");
+            template.setLanguage(language);
+            template.setComponents(List.of(bodyComponent));
+
+            WhatsappTemplateRequest request = new WhatsappTemplateRequest();
+            request.setTo(to);
+            request.setTemplate(template);
+            var response = whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), request).execute();
+            if (response.isSuccessful()) {
+                LOGGER.info("Sent driver payout completed notification for payout {}", recipientId);
+            } else {
+                String errorBody = "(unreadable)";
+                try {
+                    errorBody = response.errorBody() != null ? response.errorBody().string() : "(no body)";
+                } catch (IOException ignored) {
+                    // errorBody already set to "(unreadable)"
+                }
+                LOGGER.error("Driver payout completed notification rejected by Meta API for payout {} — HTTP {}: {}",
+                        recipientId, response.code(), errorBody);
+            }
+        } catch (Exception e) {
+            LOGGER.error("Failed to send driver payout completed notification for payout {}: {}",
+                    recipientId, e.getMessage(), e);
+        }
+    }
+
+    /**
      * ADR-028: Acquires a notification cooldown slot for the given key.
      *
      * <p>Returns {@code true} if the notification should be sent (cooldown acquired or stale).

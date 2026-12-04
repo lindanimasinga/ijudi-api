@@ -76,6 +76,10 @@ public class SecurityConfig {
                         // TIER-BILLING-01: subscription initiate requires STORE_ADMIN (enforced via @PreAuthorize)
                         .requestMatchers(POST, "/merchant/subscription/initiate").authenticated()
                         .requestMatchers(DELETE, "/store/*").hasRole("ADMIN")
+                        // SEC-B01: PATCH /user/* requires a valid authenticated session. Mandatory for AC-01.
+                        // @PreAuthorize alone cannot produce 401 for anonymous callers while anyRequest().permitAll()
+                        // is in effect — the filter chain must demand the token first. Never remove.
+                        .requestMatchers(PATCH, "/user/*").authenticated()
                         .anyRequest().permitAll()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2

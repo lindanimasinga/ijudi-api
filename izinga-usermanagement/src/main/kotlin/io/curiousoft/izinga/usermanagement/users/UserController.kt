@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.*
 import jakarta.validation.Valid
 
@@ -51,10 +52,18 @@ class UserController(
     }
 
     @PatchMapping(value = ["/{id}"], consumes = ["application/json"], produces = ["application/json"])
+    @PreAuthorize(
+        "hasRole('ADMIN') or hasRole('STORE_ADMIN') or hasRole('MESSENGER_ADMIN') " +
+        "or #id == authentication.name"
+    )
     @Throws(Exception::class)
-    fun update(@PathVariable id: String?, @RequestBody profile: @Valid UserProfile): ResponseEntity<Profile> {
+    fun update(
+        @PathVariable id: String?,
+        @RequestBody profile: @Valid UserProfile,
+        authentication: Authentication
+    ): ResponseEntity<Profile> {
         logger.info("Update user request for id={}", id)
-        val updated = profileService.update(id!!, profile)
+        val updated = profileService.update(id!!, profile, authentication.name, authentication.authorities)
         logger.info("User updated id={}", updated.id)
         return ResponseEntity.ok(updated)
     }
@@ -101,6 +110,7 @@ class UserController(
     }
 
     @GetMapping(value = ["/pending-approvals"], produces = ["application/json"])
+    @PreAuthorize("hasRole('ADMIN')")
     fun pendingApprovals(): ResponseEntity<List<UserProfile>> {
         logger.info("Pending approvals request received")
         val pending = profileService.pendingAproval()
@@ -193,6 +203,7 @@ class UserController(
     }
 
     @DeleteMapping(value = ["/{id}"], produces = ["application/json"])
+    @PreAuthorize("hasRole('ADMIN')")
     fun deleteUser(@PathVariable id: String?): ResponseEntity<*> {
         logger.info("Delete user request for id={}", id)
         profileService.delete(id!!)
