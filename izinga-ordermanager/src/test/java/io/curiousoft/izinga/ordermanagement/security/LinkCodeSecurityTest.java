@@ -119,7 +119,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <li>T-06: ROLE_STORE_ADMIN linking another → 403, no save</li>
  *   <li>T-07: ROLE_MESSENGER_ADMIN linking another → 403, no save</li>
  *   <li>T-08: self, code already linked → 400, body exactly "Code already linked", no save</li>
- *   <li>T-09: no-profile guard: name == subject == body.userId → 403, no save</li>
+ *   <li>T-09a: OTP-driver regression: name == subject, profile EXISTS → 200, saved</li>
+ *   <li>T-09b: profile-existence check: name == subject, NO profile → 403, no save</li>
+ *   <li>T-09c: ADMIN links to non-existent userId → 400 "User not found" (not "Code already linked"), no save</li>
  *   <li>T-11: blank linkCode → 400 (bean validation), no save</li>
  *   <li>T-12: blank userId → 400 (bean validation), no save</li>
  *   <li>T-14: anonymous GET /linkCode/ABCDE → not 401/403 (intentionally public)</li>
@@ -315,6 +317,9 @@ class LinkCodeSecurityTest {
                 .thenReturn(new LinkCodeUser("user-profile-uuid", "ABCDE"));
         // getLinkedUser: returns null by default (unlinked). T-08 configures it to return non-null.
         lenient().when(qrCodeService.getLinkedUser(anyString())).thenReturn(null);
+        // userProfileRepo.existsById: returns true by default (target user has a real profile).
+        // Individual tests override for the no-profile / non-existent-user scenarios.
+        lenient().when(userProfileRepo.existsById(anyString())).thenReturn(true);
     }
 
     // ── T-01: anonymous POST /linkCode → 401 ──────────────────────────────────────────
@@ -457,26 +462,81 @@ class LinkCodeSecurityTest {
         verify(qrCodeService, never()).linkUser(any());
     }
 
-    // ── T-09: no-profile guard: name == subject == body.userId → 403 ─────────────────
+    // ── T-09a: OTP-driver regression — name == subject, profile EXISTS → 200 ───────────
 
     /**
-     * When FirebaseJwtAuthenticationConverter cannot find a profile for the token's phone,
-     * it falls back to the Firebase uid as the principal name. In that case name == subject.
-     * A profile-less caller must NOT be able to bind a card to their own Firebase uid.
+     * WhatsAppOtpService.createUserProfile sets profile.id = uuid (a UUID.randomUUID() that
+     * is ALSO the Firebase uid for OTP users). Therefore for a legitimately registered OTP
+     * driver, FirebaseJwtAuthenticationConverter resolves principalName = profile.getId() = uid,
+     * so jwtAuth.name == jwtAuth.token.subject is TRUE. The old uid-equality guard in commit
+     * 59cdcaa4 incorrectly returned 403 for this caller. This test is the regression guard:
+     * name == subject with a real profile must succeed.
      */
     @Test
-    void T09_no_profile_fallback_name_equals_subject_returns_403_and_does_not_save() throws Exception {
-        // name == subject == userId in body: classic no-profile fallback scenario
-        String firebaseUid = "firebase-uid-no-profile";
-        Jwt jwt = buildJwt(firebaseUid);
-        // No role (empty list), and principal name IS the firebase uid (not a UUID profile id)
-        JwtAuthenticationToken auth = new JwtAuthenticationToken(jwt, List.of(), firebaseUid);
+    void T09a_otp_driver_name_equals_subject_profile_exists_returns_200_and_saves() throws Exception {
+        // OTP driver: profile.id == firebase uid (WhatsAppOtpService sets profile.setId(uid))
+        String otpDriverUid = "otp-driver-firebase-uid-uuid";
+        Jwt jwt = buildJwt(otpDriverUid);
+        // name == subject (the OTP-driver scenario); profile EXISTS (default stub returns true)
+        JwtAuthenticationToken auth = new JwtAuthenticationToken(
+                jwt, List.of(new SimpleGrantedAuthority("ROLE_MESSENGER")), otpDriverUid);
 
         mockMvc.perform(post("/linkCode")
                         .with(authentication(auth))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"userId\":\"firebase-uid-no-profile\",\"linkCode\":\"ABCDE\"}"))
+                        .content("{\"userId\":\"otp-driver-firebase-uid-uuid\",\"linkCode\":\"ABCDE\"}"))
+                .andExpect(status().isOk());
+
+        verify(qrCodeService).linkUser(any());
+    }
+
+    // ── T-09b: profile-existence check — name == subject, NO profile → 403 ─────────────
+
+    /**
+     * A truly profile-less caller (not registered via OTP or standard flow) uses their raw
+     * Firebase uid as principal name. No profile found → existsById returns false → 403.
+     * This is the correct check: a repository lookup, not a uid-equality test.
+     */
+    @Test
+    void T09b_profileless_caller_name_equals_subject_no_profile_returns_403_and_does_not_save() throws Exception {
+        String profilelessUid = "profileless-firebase-uid-xyz";
+        // Override default stub: this user has NO profile
+        when(userProfileRepo.existsById(profilelessUid)).thenReturn(false);
+
+        Jwt jwt = buildJwt(profilelessUid);
+        JwtAuthenticationToken auth = new JwtAuthenticationToken(jwt, List.of(), profilelessUid);
+
+        mockMvc.perform(post("/linkCode")
+                        .with(authentication(auth))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":\"profileless-firebase-uid-xyz\",\"linkCode\":\"ABCDE\"}"))
                 .andExpect(status().isForbidden());
+
+        verify(qrCodeService, never()).linkUser(any());
+    }
+
+    // ── T-09c: ADMIN links to non-existent userId → 400 "User not found" ────────────────
+
+    /**
+     * An ADMIN can bypass ownership but the target userId must still exist as a real profile.
+     * No profile → 400 with body "User not found" (admin-visible diagnostic, not a PII disclosure).
+     * The body must NOT contain "Code already linked" to avoid frontend misidentification.
+     */
+    @Test
+    void T09c_admin_linking_nonexistent_userId_returns_400_body_User_not_found_and_does_not_save() throws Exception {
+        String ghostUserId = "ghost-user-id-does-not-exist";
+        // Override default stub: this userId has NO profile
+        when(userProfileRepo.existsById(ghostUserId)).thenReturn(false);
+
+        Jwt jwt = buildJwt("admin-firebase-uid-2");
+        JwtAuthenticationToken auth = jwtAuth(jwt, "admin-profile-uuid-2", "ADMIN");
+
+        mockMvc.perform(post("/linkCode")
+                        .with(authentication(auth))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":\"ghost-user-id-does-not-exist\",\"linkCode\":\"ABCDE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("User not found"));
 
         verify(qrCodeService, never()).linkUser(any());
     }

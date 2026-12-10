@@ -1,5 +1,6 @@
 package io.curiousoft.izinga.qrcodegenerator.tips.controller
 
+import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.qrcodegenerator.tips.LinkCodeUser
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.beans.factory.annotation.Autowired
@@ -29,7 +30,10 @@ import org.springframework.security.core.Authentication
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 
 @RestController
-class QRCodeController(@Autowired private val qrCodeService: QRCodeService) {
+class QRCodeController(
+    @Autowired private val qrCodeService: QRCodeService,
+    @Autowired private val userProfileRepo: UserProfileRepo
+) {
     private val random = SecureRandom()
 
     companion object {
@@ -78,15 +82,21 @@ class QRCodeController(@Autowired private val qrCodeService: QRCodeService) {
      *   b. Authentication must be a JwtAuthenticationToken — anything else → 403.
      *   c. Caller is authorised if they have ROLE_ADMIN, OR authentication.name == linkRequest.userId.
      *      STORE_ADMIN and MESSENGER_ADMIN receive no special access here. → 403 if neither.
-     *   d. No-profile guard (SEC-LC-03): for a non-ADMIN caller, if authentication.name equals
-     *      jwt.subject the caller has no iZinga profile (FirebaseJwtAuthenticationConverter falls
-     *      back to the Firebase uid when no profile matches). Without this guard a profile-less
-     *      token holder could bind a card to their own Firebase uid and receive tips. → 403.
+     *   d. Profile-existence check (SEC-LC-03): linkRequest.userId must refer to a real iZinga
+     *      profile. This prevents binding a tip card to any id that has no profile, regardless of
+     *      what the JWT contains.
+     *      NOTE: the uid-equality guard (name == subject) that existed in commit 59cdcaa4 was
+     *      incorrect — WhatsAppOtpService.createUserProfile sets profile.id = uuid (a
+     *      UUID.randomUUID()), which is ALSO the Firebase uid for OTP users, so name == subject
+     *      is true for real OTP-registered drivers. The authoritative check is a repository lookup.
+     *      Non-admin, no profile → 403 (generic empty body).
+     *      Admin, no profile → 400 "User not found".
      *   e. Already-linked check: if the code is already bound → 400 "Code already linked".
      *      Otherwise → 200 with the saved LinkCodeUser.
      *
      * Logging: INFO on every POST /linkCode attempt. Outcome tokens:
-     *   SUCCESS | FORBIDDEN_WRONG_OWNER | FORBIDDEN_NO_PROFILE | ALREADY_LINKED | INVALID_INPUT
+     *   SUCCESS | FORBIDDEN_WRONG_OWNER | FORBIDDEN_NO_PROFILE | USER_NOT_FOUND |
+     *   ALREADY_LINKED | INVALID_INPUT
      * linkCode is never logged at INFO (DEBUG at most). Phone numbers are never logged.
      */
     @PostMapping("/linkCode")
@@ -112,13 +122,18 @@ class QRCodeController(@Autowired private val qrCodeService: QRCodeService) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build()
         }
 
-        // d. No-profile guard (SEC-LC-03): name == subject means FirebaseJwtAuthenticationConverter
-        // found no profile for this token — it fell back to the raw Firebase uid as principal name.
-        // Profile IDs are UUID v4; Firebase uids are distinct alphanumeric strings, so a match
-        // means no profile exists. Deny to prevent tip-card binding by profile-less callers.
-        if (!isAdmin && jwtAuth.name == jwtAuth.token.subject) {
-            log.info("[linkCode] principal={} outcome=FORBIDDEN_NO_PROFILE", caller)
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build()
+        // d. Profile-existence check (SEC-LC-03): the target userId must correspond to a real
+        // iZinga profile. This prevents tip-card binding to a userId with no profile, regardless
+        // of what the JWT looks like. For OTP drivers WhatsAppOtpService sets profile.id = uid,
+        // so the old name == subject test was always true for them — replaced by this lookup.
+        if (!userProfileRepo.existsById(linkRequest.userId)) {
+            if (isAdmin) {
+                log.info("[linkCode] principal={} outcome=USER_NOT_FOUND", caller)
+                return ResponseEntity.badRequest().body("User not found")
+            } else {
+                log.info("[linkCode] principal={} outcome=FORBIDDEN_NO_PROFILE", caller)
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build()
+            }
         }
 
         // e. Existing behaviour: check if code already linked, then save.
