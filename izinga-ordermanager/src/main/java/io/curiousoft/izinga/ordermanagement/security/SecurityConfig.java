@@ -49,6 +49,13 @@ public class SecurityConfig {
                         // Security enforced by PayFast signature validation + server-to-server validate in PayFastItnHandler.
                         // Never remove or move to authenticated() — PayFast cannot supply a Bearer token.
                         .requestMatchers(POST, "/merchant/subscription/itn").permitAll()
+                        // ADMIN-only QR card generation endpoint.
+                        // Both paths are listed: ApiVersionRewriteFilter rewrites /v2/x → /x via a
+                        // servlet forward AFTER the security filter has already evaluated /v2/generateQRCodes,
+                        // so a single /generateQRCodes matcher would not cover the /v2 path. No HTTP method
+                        // is specified because HEAD is also routed to GET handlers — omitting it ensures HEAD
+                        // as a non-admin is correctly blocked as well.
+                        .requestMatchers("/generateQRCodes", "/v2/generateQRCodes").hasRole("ADMIN")
                         .requestMatchers(GET, "/v2/promotion/**", "/v2/store/**").permitAll()
                         .requestMatchers(POST, "/v2/leads").permitAll()
                         // SEC-LC-01: POST /linkCode requires authentication.

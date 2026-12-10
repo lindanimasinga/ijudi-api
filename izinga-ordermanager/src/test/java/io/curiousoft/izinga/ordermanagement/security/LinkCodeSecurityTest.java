@@ -8,13 +8,6 @@ import io.curiousoft.izinga.commons.referral.StorePartnerStage1CommissionRepo;
 import io.curiousoft.izinga.commons.referral.StorePartnerStage2CommissionRepo;
 import io.curiousoft.izinga.commons.repo.DeviceRepository;
 import io.curiousoft.izinga.commons.repo.IcaAcceptanceLogRepo;
-// ProfileRepo<U> is a generic base interface on develop that lacks @NoRepositoryBean.
-// Spring Data MongoDB 4.3.6 tries to create a MongoRepositoryFactoryBean for it, which fails
-// in @WebMvcTest with "Expected lazy evaluation to yield a non-null value" at getProjectionFactory().
-// The raw-type @MockBean below prevents the factory bean from being created.
-// See: izinga-commons ProfileRepo.kt — @NoRepositoryBean should be added in a separate PR
-// (tracked as IZINGA-ARCH: ProfileRepo missing @NoRepositoryBean).
-import io.curiousoft.izinga.commons.repo.ProfileRepo;
 import io.curiousoft.izinga.commons.repo.PromotionRepo;
 import io.curiousoft.izinga.commons.repo.RestrictedRegionRepo;
 import io.curiousoft.izinga.commons.repo.StoreDriverInvitationRepo;
@@ -187,13 +180,9 @@ class LinkCodeSecurityTest {
     // @MockBean for each interface prevents MongoRepositoryFactoryBean from being created;
     // the mock bean is used directly instead of going through the factory lifecycle.
     // This is the identical approach used in GenerateQRCodesSecurityTest.
-    // ProfileRepo<U> lacks @NoRepositoryBean on develop, so Spring Data MongoDB 4.3.6 tries to
-    // create a MongoRepositoryFactoryBean for it and fails at getProjectionFactory() with
-    // "Expected lazy evaluation to yield a non-null value". Using name= targets only this bean;
-    // a bare raw-type @MockBean would match storeRepository + userProfileRepo too, causing
-    // "expected single matching bean, found [profileRepo, storeRepository, userProfileRepo]".
-    // Fix tracked as: IZINGA-ARCH: ProfileRepo.kt missing @NoRepositoryBean (separate PR).
-    @SuppressWarnings("rawtypes") @MockBean(name = "profileRepo") private ProfileRepo profileRepo;
+    // NOTE: The earlier workaround @MockBean(name = "profileRepo") ProfileRepo for the missing
+    // @NoRepositoryBean on ProfileRepo<U> has been removed — develop (b805a421) added
+    // @NoRepositoryBean to ProfileRepo.kt, so Spring Data no longer tries to instantiate it.
     @MockBean private OrderRepository orderRepository;
     @MockBean private FoodCustomerReferralCommissionRepo foodCustomerReferralCommissionRepo;
     @MockBean private FurnitureCustomerReferralCommissionRepo furnitureCustomerReferralCommissionRepo;
