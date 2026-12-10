@@ -21,6 +21,10 @@ import java.util.Map
 @Service
 class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
 
+    companion object {
+        const val DEFAULT_CARD_HEADING = "SCAN TO PAY"
+    }
+
     @Throws(Exception::class)
     fun generateQRCodeImage(heading: String?, text: String?, label: String, width: Int, height: Int): ByteArray =
         generateQRCodeImage(heading, text, label, width, height, CardTheme.DARK)
@@ -61,18 +65,18 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val logoX = (cardWidth - logoWidth) / 2
         graphics.drawImage(logo, logoX, spacing, logoWidth, logoHeight, null)
 
-        // Draw "SCAN TO TIP" text below the logo, centered horizontally and 32px apart
+        // Draw heading text below the logo, centered horizontally and 32px apart
         graphics.color = theme.foreground
         graphics.font = Font("Arial", Font.PLAIN, 52)
         val metrics = graphics.fontMetrics
-        val scanToTipText = heading ?: "SCAN TO TIP"
-        val scanToTipTextX = (cardWidth - metrics.stringWidth(scanToTipText)) / 2
-        val scanToTipTextY = spacing + logoHeight + 2 * spacing
-        graphics.drawString(scanToTipText, scanToTipTextX, scanToTipTextY)
+        val headingText = heading ?: DEFAULT_CARD_HEADING
+        val headingTextX = (cardWidth - metrics.stringWidth(headingText)) / 2
+        val headingTextY = spacing + logoHeight + 2 * spacing
+        graphics.drawString(headingText, headingTextX, headingTextY)
 
-        // Draw QR code below the "SCAN TO TIP" text, centered horizontally and 32px apart
+        // Draw QR code below the heading text, centered horizontally and 32px apart
         val qrX = (cardWidth - qrWidth) / 2
-        val qrY = scanToTipTextY + spacing
+        val qrY = headingTextY + spacing
         graphics.drawImage(qrImage.getScaledInstance(qrWidth, qrHeight, Image.SCALE_SMOOTH), qrX, qrY, null)
 
         // Draw label at the bottom, centered horizontally
