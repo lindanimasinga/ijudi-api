@@ -22,16 +22,20 @@ import java.util.Map
 class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
 
     @Throws(Exception::class)
-    fun generateQRCodeImage(heading: String?, text: String?, label: String, width: Int, height: Int): ByteArray {
+    fun generateQRCodeImage(heading: String?, text: String?, label: String, width: Int, height: Int): ByteArray =
+        generateQRCodeImage(heading, text, label, width, height, CardTheme.DARK)
+
+    @Throws(Exception::class)
+    fun generateQRCodeImage(heading: String?, text: String?, label: String, width: Int, height: Int, theme: CardTheme): ByteArray {
         val qrCodeWriter = QRCodeWriter()
         val hints = Map.of(EncodeHintType.CHARACTER_SET, "UTF-8")
         val bitMatrix = qrCodeWriter.encode(text, BarcodeFormat.QR_CODE, width, height, hints)
         val qrImage = MatrixToImageWriter.toBufferedImage(bitMatrix)
-        return addTemplateToQRCode(qrImage, label, heading)
+        return addTemplateToQRCode(qrImage, label, heading, theme)
     }
 
     @Throws(IOException::class)
-    private fun addTemplateToQRCode(qrImage: BufferedImage, label: String, heading: String?): ByteArray {
+    private fun addTemplateToQRCode(qrImage: BufferedImage, label: String, heading: String?, theme: CardTheme = CardTheme.DARK): ByteArray {
         // Bank card dimensions in pixels at 300 DPI
         val cardWidth = 638
         val cardHeight = 1011
@@ -47,10 +51,10 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val qrWidth = qrImage.width
         val qrHeight = qrImage.height // Make QR code a square
 
-        // Create template with black background
+        // Create template with theme background
         val template = BufferedImage(cardWidth, cardHeight, BufferedImage.TYPE_INT_RGB)
         val graphics = template.createGraphics()
-        graphics.color = Color.BLACK
+        graphics.color = theme.background
         graphics.fillRect(0, 0, cardWidth, cardHeight)
 
         // Draw logo at the top, centered horizontally
@@ -58,7 +62,7 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         graphics.drawImage(logo, logoX, spacing, logoWidth, logoHeight, null)
 
         // Draw "SCAN TO TIP" text below the logo, centered horizontally and 32px apart
-        graphics.color = Color.WHITE
+        graphics.color = theme.foreground
         graphics.font = Font("Arial", Font.PLAIN, 52)
         val metrics = graphics.fontMetrics
         val scanToTipText = heading ?: "SCAN TO TIP"
