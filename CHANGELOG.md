@@ -1,5 +1,63 @@
 # Changelog
 
+## [1.21.0] — 2026-12-10
+
+**Status:** Release branch `release/1.21.0` cut from `develop` @ `37cab994` on 2026-12-10. Pending merge to `master`.
+
+**Release type:** Feature (P2 — new functionality)
+
+**Summary:** Changes the default QR card heading from "SCAN TO TIP" to "SCAN TO PAY". No endpoint, parameter, contract, or layout change; the caller-supplied `heading` query parameter continues to be printed verbatim.
+
+### Changes
+
+- [IMPROVED] `feat(qr-card)`: `DEFAULT_CARD_HEADING` constant in `QRCodeService` updated from `"SCAN TO TIP"` to `"SCAN TO PAY"`. When no `heading` query parameter is provided to `GET /generateQRCodes` or `GET /v2/generateQRCodes`, the printed card heading now reads "SCAN TO PAY". A caller-supplied heading continues to be printed verbatim — no change to callers that already pass an explicit heading. Local variables and comments in `QRCodeService` renamed for consistency. (commit `5be0bdff`, PR #170)
+- [NEW] Three new pixel-level tests added to `QRCodeServiceTest` (QR-SVC-06, QR-SVC-07, QR-SVC-08) covering default heading rendering, explicit heading override, and pixel-level assertion on the generated card. `QRCodeServiceTest` now has 8 tests total.
+
+### Breaking changes
+
+None. This is a default-value change only. Any caller that relied on the card printing "SCAN TO TIP" when no heading is supplied will now receive "SCAN TO PAY". No REST endpoint, response shape, parameter name, enum, or JWT structure changed.
+
+### Not in this release
+
+PR #169 `bugfix/sec-linkcode-auth` (SEC-LC-01 — `/linkCode/{code}` authentication hardening) is intentionally excluded. It remains open on `develop` for Lindani Masinga to merge himself. `GET /linkCode/{code}` remains public in this release. The `izinga-onboarding` admin card UI helper text update (PR #77) follows in its own separate release after this backend is verified live.
+
+### Deployment sequence
+
+1. `ijudi-api` only. No frontend deploy required for this change.
+2. Deploy = push `master` after `git flow release finish`, which triggers `.github/workflows/aws-ecr-push.yml`: build (JDK 17) + tests, ECR push (af-south-1), ECS rolling deploy.
+3. Preferred window: 05:00–07:00 SAST; deployed 2026-12-10.
+
+### Rollback steps
+
+1. ECS rolling deploy of the previous image tagged for `1.20.0` (commit `7782d8a5`) in the `ijudi-api-service` service on the `ijudi-api` cluster (af-south-1). Card heading reverts to "SCAN TO TIP" for callers that do not supply an explicit heading.
+2. No database migrations in this release — rollback is clean with no data-recovery concern.
+3. Notify Lindani Masinga immediately with reason for rollback.
+
+### Smoke test plan
+
+1. `GET /generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms ADMIN-only gate (from 1.20.0) remains live.
+2. `GET /v2/generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms v2 endpoint also still gated.
+3. `GET /linkCode/ZZZZZ` with no auth header → **HTTP 200**. Confirms `/linkCode` remains public.
+4. `OPTIONS /generateQRCodes?batchSize=1` with `Origin: https://onboarding-izinga.web.app`, `Access-Control-Request-Method: GET`, `Access-Control-Request-Headers: authorization,app-version` → **HTTP 200** with correct `Access-Control-Allow-Headers`. Confirms CORS preflight still passes.
+5. Any public GET (e.g. `/v2/store?longitude=28&latitude=-26&range=5`) → **HTTP 200**. Confirms general API health after deploy.
+6. The rendered card heading is "SCAN TO PAY" — to be verified by Lindani using an ADMIN token on the production endpoint after deploy.
+
+### Post-deployment monitoring
+
+- **15 min**: Confirm `/generateQRCodes` still returns 401 for unauthenticated requests (smoke check 1); verify no 500-errors in ECS logs.
+- **1 hour**: Confirm no regression in order placement, driver payout notifications, or user profile updates.
+- **24 hours**: Growth & Analytics to watch for anomalies in order volume, sign-ups, or errors following the deploy.
+
+### Gate citations
+
+- PO addendum: Lindani Masinga — direct dispatch 2026-12-10; "SCAN TO PAY" heading change approved. No Architect / Security / Legal / UI / Marketing gate required for this default-value-only change.
+- AI Code Review (iZinga Code Reviewer): PASS on commit `5be0bdff` (PR #170). https://github.com/lindanimasinga/ijudi-api/pull/170#issuecomment-7596925887
+- Developer full unscoped suite: 0 failures / 0 errors / 4 skipped (run on `5be0bdff`).
+- Reviewer full unscoped suite: 0 failures / 0 errors / 4 skipped (run on `5be0bdff`).
+- CI: PR run 48618771853 — green.
+
+---
+
 ## [1.20.0] — 2026-12-10
 
 **Status:** Release branch `release/1.20.0` cut from `develop` @ `b805a421` on 2026-12-10. Pending merge to `master`.
