@@ -58,6 +58,14 @@ public class SecurityConfig {
                         .requestMatchers("/generateQRCodes", "/v2/generateQRCodes").hasRole("ADMIN")
                         .requestMatchers(GET, "/v2/promotion/**", "/v2/store/**").permitAll()
                         .requestMatchers(POST, "/v2/leads").permitAll()
+                        // SEC-LC-01: POST /linkCode requires authentication.
+                        // anonymous → 401 here; ownership (self or ADMIN) enforced in QRCodeController.
+                        // Both paths listed because ApiVersionRewriteFilter forwards /v2/x → /x AFTER the
+                        // security filter has evaluated the original path; therefore /v2/linkCode must be
+                        // listed here explicitly or it would fall through to the .permitAll() catchall.
+                        // GET /linkCode/{code} is intentionally public (izinga-pay tip page) and must
+                        // never be restricted here.
+                        .requestMatchers(POST, "/linkCode", "/v2/linkCode").authenticated()
                         .requestMatchers("/v2/**").authenticated()
                         .requestMatchers(GET, "/user/*/ambassador-qr", "/user/*/ambassador-drivers", "/user/*/ambassador-payouts").authenticated()
                         .requestMatchers(POST, "/ambassador").hasRole("ADMIN")

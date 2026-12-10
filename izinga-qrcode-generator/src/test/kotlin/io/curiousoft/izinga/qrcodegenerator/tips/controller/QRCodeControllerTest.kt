@@ -1,5 +1,6 @@
 package io.curiousoft.izinga.qrcodegenerator.tips.controller
 
+import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.qrcodegenerator.tips.CardTheme
 import io.curiousoft.izinga.qrcodegenerator.tips.QRCodeService
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -42,6 +43,7 @@ class QRCodeControllerTest {
 
     // Not annotated — created manually in setup() to use the global Answer.
     private lateinit var qrCodeService: QRCodeService
+    private lateinit var userProfileRepo: UserProfileRepo
     private lateinit var controller: QRCodeController
     private lateinit var minimalPng: ByteArray
 
@@ -57,7 +59,11 @@ class QRCodeControllerTest {
         // generateQRCodeImage returns ByteArray, so returning minimalPng is type-safe;
         // other methods on this class are not exercised in these tests.
         qrCodeService = Mockito.mock(QRCodeService::class.java, Answer { minimalPng })
-        controller = QRCodeController(qrCodeService)
+        // userProfileRepo is required by QRCodeController since SEC-LC-01 added the
+        // profile-existence check in linkCodeToUser(). These unit tests only exercise
+        // generateQRCodes(), so this mock is never called — it only satisfies the constructor.
+        userProfileRepo = Mockito.mock(UserProfileRepo::class.java)
+        controller = QRCodeController(qrCodeService, userProfileRepo)
     }
 
     // ── Batch-size validation ─────────────────────────────────────────────────────

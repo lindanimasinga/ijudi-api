@@ -93,8 +93,15 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         return sb.toString()
     }
 
-    fun getLinkedUser(linkCode: String): LinkCodeUser? = linkCodeUserRepo.findByLinkCode(linkCode)
+    // Normalise before lookup: trim whitespace and uppercase so that a card bound as "ABCDE"
+    // is found by "abcde", " abcde ", "AbCdE", etc. No case-insensitive query, no index needed.
+    fun getLinkedUser(linkCode: String): LinkCodeUser? =
+        linkCodeUserRepo.findByLinkCode(linkCode.trim().uppercase(Locale.ROOT))
 
-    fun linkUser(linkRequest: LinkCodeUserRequest): LinkCodeUser = linkCodeUserRepo.save(linkRequest.let { LinkCodeUser(it.userId, it.linkCode) })
+    // Normalise the incoming code before persisting so the stored form is always trimmed uppercase.
+    // This closes the case-variant shadow-binding hole: two codes that differ only in case or
+    // leading/trailing whitespace are treated as the same code.
+    fun linkUser(linkRequest: LinkCodeUserRequest): LinkCodeUser =
+        linkCodeUserRepo.save(LinkCodeUser(linkRequest.userId, linkRequest.linkCode.trim().uppercase(Locale.ROOT)))
 
 }

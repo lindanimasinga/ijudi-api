@@ -345,22 +345,21 @@ class GenerateQRCodesSecurityTest {
     }
 
     /**
-     * SEC-QR-R2: POST /linkCode must remain public.
-     * Controller validates the JSON body; without it Spring returns 400, which is fine —
-     * the important thing is security does NOT block it with 401/403.
+     * SEC-QR-R2 (updated for SEC-LC-01): anonymous POST /linkCode now returns 401.
+     * Before SEC-LC-01 (bugfix/sec-linkcode-auth) this endpoint was public (400 on
+     * missing body was acceptable). SEC-LC-01 added the authenticated() matcher in
+     * SecurityConfig, so the security filter now rejects anonymous callers with 401
+     * before the controller is ever reached. This regression guard documents the new
+     * expected behaviour so a future refactor that accidentally reverts the matcher
+     * will be caught immediately.
+     * GET /linkCode/{code} remains public — see SEC-QR-R1 above.
      */
     @Test
-    void SEC_QR_R2_anonymous_post_linkCode_is_not_401_or_403() throws Exception {
+    void SEC_QR_R2_anonymous_post_linkCode_returns_401() throws Exception {
         mockMvc.perform(post("/linkCode")
                         .contentType("application/json")
                         .content("{\"userId\":\"u1\",\"linkCode\":\"ABCDE\"}"))
-                .andExpect(result -> {
-                    int status = result.getResponse().getStatus();
-                    if (status == 401 || status == 403) {
-                        throw new AssertionError(
-                                "POST /linkCode must be public but got HTTP " + status);
-                    }
-                });
+                .andExpect(status().isUnauthorized());
     }
 
     /**
