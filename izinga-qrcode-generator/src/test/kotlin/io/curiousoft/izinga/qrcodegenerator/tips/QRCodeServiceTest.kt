@@ -5,6 +5,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -16,13 +17,16 @@ import java.io.ByteArrayInputStream
 import javax.imageio.ImageIO
 
 /**
- * Service tests for QRCodeService theme support.
+ * Service tests for QRCodeService theme support and default heading.
  *
  * QR-SVC-01: dark image is 638x1011 with pixel (0,0) == #000000
  * QR-SVC-02: light image is 638x1011 with pixel (0,0) == #FFFFFF
  * QR-SVC-03: light image has text pixels of colour #212121 in heading/code regions
  * QR-SVC-04: QR in DARK theme decodes to the original URL
  * QR-SVC-05: QR in LIGHT theme decodes to the original URL
+ * QR-SVC-06: DEFAULT_CARD_HEADING constant equals "SCAN TO PAY"
+ * QR-SVC-07: null heading renders pixel-identically to explicit "SCAN TO PAY" heading
+ * QR-SVC-08: "SCAN TO TIP" heading renders differently from null-heading card
  */
 @ExtendWith(MockitoExtension::class)
 class QRCodeServiceTest {
@@ -114,5 +118,75 @@ class QRCodeServiceTest {
         val bytes = qrCodeService.generateQRCodeImage(null, url, "XYZQR", 450, 450, CardTheme.LIGHT)
         val img = ImageIO.read(ByteArrayInputStream(bytes))
         assertEquals(url, decodeQrFromImage(img))
+    }
+
+    // ── Default heading checks ────────────────────────────────────────────────────
+
+    @Test
+    fun `QR-SVC-06 DEFAULT_CARD_HEADING constant equals SCAN TO PAY`() {
+        assertEquals("SCAN TO PAY", QRCodeService.DEFAULT_CARD_HEADING)
+    }
+
+    /**
+     * Renders a card with heading=null and one with heading="SCAN TO PAY" using identical
+     * url/label/theme and asserts that the decoded BufferedImage pixels are identical.
+     * This confirms the default is "SCAN TO PAY" in actual rendering, not just the constant.
+     */
+    @Test
+    fun `QR-SVC-07 null heading renders pixel-identically to explicit SCAN TO PAY heading`() {
+        val url = "https://tips.izinga.co.za/tip?linkCode=DEFLT"
+        val label = "DEFLT"
+        val theme = CardTheme.DARK
+
+        val bytesNullHeading = qrCodeService.generateQRCodeImage(null, url, label, 450, 450, theme)
+        val bytesExplicitHeading = qrCodeService.generateQRCodeImage("SCAN TO PAY", url, label, 450, 450, theme)
+
+        val imgNull = ImageIO.read(ByteArrayInputStream(bytesNullHeading))
+        val imgExplicit = ImageIO.read(ByteArrayInputStream(bytesExplicitHeading))
+
+        assertEquals(imgNull.width, imgExplicit.width)
+        assertEquals(imgNull.height, imgExplicit.height)
+
+        var allMatch = true
+        outer@ for (y in 0 until imgNull.height) {
+            for (x in 0 until imgNull.width) {
+                if (imgNull.getRGB(x, y) != imgExplicit.getRGB(x, y)) {
+                    allMatch = false
+                    break@outer
+                }
+            }
+        }
+        assertTrue(allMatch, "Card rendered with null heading must be pixel-identical to card rendered with heading=\"SCAN TO PAY\"")
+    }
+
+    /**
+     * Renders a card with heading="SCAN TO TIP" and one with heading=null and asserts
+     * the PNG pixel data differs — confirming the old default text is no longer used.
+     */
+    @Test
+    fun `QR-SVC-08 SCAN TO TIP heading renders differently from null-heading card`() {
+        val url = "https://tips.izinga.co.za/tip?linkCode=OLDTX"
+        val label = "OLDTX"
+        val theme = CardTheme.DARK
+
+        val bytesNullHeading = qrCodeService.generateQRCodeImage(null, url, label, 450, 450, theme)
+        val bytesOldHeading = qrCodeService.generateQRCodeImage("SCAN TO TIP", url, label, 450, 450, theme)
+
+        val imgNull = ImageIO.read(ByteArrayInputStream(bytesNullHeading))
+        val imgOld = ImageIO.read(ByteArrayInputStream(bytesOldHeading))
+
+        assertEquals(imgNull.width, imgOld.width)
+        assertEquals(imgNull.height, imgOld.height)
+
+        var anyDifference = false
+        outer@ for (y in 0 until imgNull.height) {
+            for (x in 0 until imgNull.width) {
+                if (imgNull.getRGB(x, y) != imgOld.getRGB(x, y)) {
+                    anyDifference = true
+                    break@outer
+                }
+            }
+        }
+        assertTrue(anyDifference, "Card with heading=\"SCAN TO TIP\" must differ from default (null) heading card, confirming the default is no longer \"SCAN TO TIP\"")
     }
 }
