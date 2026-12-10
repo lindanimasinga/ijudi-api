@@ -1,3 +1,8 @@
 package io.curiousoft.izinga.qrcodegenerator.tips.controller
 
-class LinkCodeUserRequest(val userId: String, val linkCode: String)
+import jakarta.validation.constraints.NotBlank
+
+class LinkCodeUserRequest(
+    @field:NotBlank val userId: String,
+    @field:NotBlank val linkCode: String
+)
