@@ -250,4 +250,84 @@ class QRCodeServiceTest {
         assertNotNull(QRCodeService.catamaranRegular,   "Catamaran Regular must be loaded")
         assertNotNull(QRCodeService.jetbrainsMonoBold,  "JetBrains Mono Bold must be loaded")
     }
+
+    // ── QR-SVC-16 Official logo file dimensions ───────────────────────────────────
+
+    @Test
+    fun `QR-SVC-16 white logo resource is the official file 904x352`() {
+        // The white logo MUST be byte-identical to the official brand file from the
+        // onboarding assets. We verify by checking dimensions: the official file is
+        // 904×352 px. The derived mono wordmark (395×134) that was incorrectly used
+        // previously will fail this check.
+        val img = ImageIO.read(
+            QRCodeService::class.java.getResourceAsStream("/izinga-logo-white.png")!!)
+        assertEquals(904, img.width,  "White logo must be the official 904-wide file")
+        assertEquals(352, img.height, "White logo must be the official 352-tall file")
+    }
+
+    @Test
+    fun `QR-SVC-17 full-colour logo resource is the official file 1125x512`() {
+        val img = ImageIO.read(
+            QRCodeService::class.java.getResourceAsStream("/izinga-logo.png")!!)
+        assertEquals(1125, img.width,  "Full-colour logo must be the official 1125-wide file")
+        assertEquals(512,  img.height, "Full-colour logo must be the official 512-tall file")
+    }
+
+    // ── QR-SVC-19 Trust line present on D1, absent on D5 ─────────────────────────
+
+    @Test
+    fun `QR-SVC-19 D1 dark card trust line pixels present D5 light card has white background in that band`() {
+        val dark  = generateAndRead(CardTheme.DARK)
+        val light = generateAndRead(CardTheme.LIGHT)
+
+        // The trust line "Secure card payment via iZinga Pay" on D1 is drawn in Catamaran Regular
+        // 30 output px, #888888, centred. It sits directly above "www.izinga.co.za" with a 9 px gap.
+        //
+        // Computed trust line Y band (approximate):
+        //   stripeY      = 1011 - 12   = 999
+        //   footerBottom = 999 - 53    = 946  (www line bottom)
+        //   footerTop    ≈ 946 - 31    = 915  (www line top)
+        //   trustBottom  = 915 - 9     = 906  (trust line bottom)
+        //   trustTop     ≈ 906 - 31    = 875  (trust line top)
+        //
+        // Scan y=865..912 (trust text band, safely above www line baseline).
+        // D1: must contain at least one #888888 pixel.
+        // D5: background is #FFFFFF in this region (no trust text drawn); must contain NO #888888.
+        var darkFound = false
+        outer@ for (y in 865 until 912) {
+            for (x in 50 until dark.width - 50) {
+                if (rgb(dark, x, y) == 0x888888) { darkFound = true; break@outer }
+            }
+        }
+        var lightFound = false
+        outer@ for (y in 865 until 912) {
+            for (x in 50 until light.width - 50) {
+                if (rgb(light, x, y) == 0x888888) { lightFound = true; break@outer }
+            }
+        }
+        assertTrue(darkFound, "D1 dark card must have #888888 pixels in the trust-line band (y=865..912)")
+        assertTrue(!lightFound, "D5 light card must NOT have #888888 pixels in the trust-line band — D5 has no trust line")
+    }
+
+    @Test
+    fun `QR-SVC-18 D1 logo area on dark card contains the orange brand colour from the official wordmark`() {
+        val img = generateAndRead(CardTheme.DARK)
+        // The official white logo (904x352) contains the orange bar (#BE833D/amber area) at
+        // the top of the "i" letterform. At ~163 px wide drawn on a #141414 background,
+        // the orange pixels are visible in the top region of the card.
+        // Scan the logo area (roughly y=41..105, x=170..480) for any warm orange/amber pixel
+        // (R > 160, G > 80, B < 60 — the brand amber bar in the "i" mark).
+        var found = false
+        outer@ for (y in 41 until 110) {
+            for (x in 160 until 490) {
+                val argb = img.getRGB(x, y)
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                if (r > 160 && g in 80..160 && b < 60) { found = true; break@outer }
+            }
+        }
+        assertTrue(found,
+            "D1 card must show the orange amber bar from the official white logo in the logo area")
+    }
 }

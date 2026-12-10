@@ -130,12 +130,16 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val stripeY = CARD_H - STRIPE_H
         drawStripe(g, stripeY)
 
-        // ── Logo: white wordmark (110 × 37 artboard → 163 × 55 output) ──────────
-        val logoW = sc(110); val logoH = sc(37)
+        // ── Logo: official white wordmark 904×352 (orange bar + teal wheel) ────────
+        // Draw at ~163 output px wide; compute height from actual image aspect ratio
+        // so the logo is never squashed or stretched regardless of source file dimensions.
+        val logoImg = ImageIO.read(javaClass.getResourceAsStream("/izinga-logo-white.png")!!)
+        val logoW = sc(110)   // = 163 output px
+        val logoH = Math.round(logoW.toFloat() * logoImg.height / logoImg.width).toInt()
         val logoX = (CARD_W - logoW) / 2
         val logoY = TOP_PAD
-        ImageIO.read(javaClass.getResourceAsStream("/izinga-logo-white.png")!!)
-            .let { g.drawImage(it, logoX, logoY, logoW, logoH, null) }
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        g.drawImage(logoImg, logoX, logoY, logoW, logoH, null)
         val logoBottomY = logoY + logoH
 
         // ── Heading: Catamaran ExtraBold, 32px artboard → 47px output ────────────
@@ -143,7 +147,7 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val safeW = CARD_W - 2 * SIDE_MARGIN
         val headingFont = fitFont(headingText, catamaranExtraBold.deriveFont(headingFS), safeW, g)
         val hMetrics = g.getFontMetrics(headingFont)
-        val headingTopY = logoBottomY + sc(20)   // logo margin-bottom
+        val headingTopY = logoBottomY + sc(16)   // logo margin-bottom (reduced from 20 to keep spacing balanced)
         val headingBaseline = headingTopY + hMetrics.ascent
         g.color = Color.WHITE
         g.font = headingFont
@@ -171,19 +175,29 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
 
         // ── Bottom group: positioned from the bottom, above stripe + padding ──────
-        // footer domain: Catamaran Regular 20px artboard → 30px output
+        // Both text lines are Catamaran Regular, 20px artboard → 30px output, #888888.
         val footerFS = sc(20).toFloat()   // = 30
         val footerFont = catamaranRegular.deriveFont(footerFS)
         val fMetrics = g.getFontMetrics(footerFont)
         val footerTextH = fMetrics.ascent + fMetrics.descent
-        val footerBottom = stripeY - BOTTOM_PAD   // bottom of footer text bbox
+
+        // www.izinga.co.za — lowest secondary text line
+        val footerBottom = stripeY - BOTTOM_PAD   // bottom of www bbox
         val footerBaseline = footerBottom - fMetrics.descent
         g.color = GREY
         g.font = footerFont
         g.drawString("www.izinga.co.za", (CARD_W - fMetrics.stringWidth("www.izinga.co.za")) / 2, footerBaseline)
-        val footerTop = footerBottom - footerTextH
+        val footerTop = footerBottom - footerTextH   // top of www bbox
 
-        // code box: dark pill, full safe width
+        // Trust line: "Secure card payment via iZinga Pay" (D1 only, same style as www line)
+        val trustGap = sc(6)   // 6px artboard gap between trust bottom and www top
+        val trustBottom = footerTop - trustGap   // bottom of trust text bbox
+        val trustBaseline = trustBottom - fMetrics.descent
+        val trustText = "Secure card payment via iZinga Pay"
+        g.drawString(trustText, (CARD_W - fMetrics.stringWidth(trustText)) / 2, trustBaseline)
+        val trustTop = trustBottom - footerTextH   // top of trust line bbox
+
+        // code box: dark pill, full safe width — anchored above trust line
         val codeVPad = sc(12)   // = 18
         val codeFontSz = sc(32).toFloat()   // = 47
         val codeFont = jetbrainsMonoBold.deriveFont(codeFontSz)
@@ -191,8 +205,8 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val codeTextH = cMetrics.ascent + cMetrics.descent
         val codeBoxH = codeVPad + codeTextH + codeVPad
         val codeBoxW = CARD_W - 2 * SIDE_MARGIN
-        val codeBoxMB = sc(10)   // = 15 (gap between code box bottom and footer top)
-        val codeBoxBottom = footerTop - codeBoxMB
+        val codeBoxMB = sc(10)   // = 15 — gap between code box bottom and trust line top
+        val codeBoxBottom = trustTop - codeBoxMB
         val codeBoxTop = codeBoxBottom - codeBoxH
         val codeBoxRadius = sc(6) * 2   // arc diameter = 18
         g.color = D1_CODE_BG
@@ -221,12 +235,15 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val stripeY = CARD_H - STRIPE_H
         drawStripe(g, stripeY)
 
-        // ── Logo: orange wordmark (96 × 44 artboard → 142 × 65 output) ──────────
-        val logoW = sc(96); val logoH = sc(44)
+        // ── Logo: official full-colour wordmark 1125×512 ─────────────────────────
+        // Draw at ~142 output px wide; compute height from actual image aspect ratio.
+        val logoImg = ImageIO.read(javaClass.getResourceAsStream("/izinga-logo.png")!!)
+        val logoW = sc(96)   // = 142 output px
+        val logoH = Math.round(logoW.toFloat() * logoImg.height / logoImg.width).toInt()
         val logoX = (CARD_W - logoW) / 2
         val logoY = TOP_PAD
-        ImageIO.read(javaClass.getResourceAsStream("/izinga-logo.png")!!)
-            .let { g.drawImage(it, logoX, logoY, logoW, logoH, null) }
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        g.drawImage(logoImg, logoX, logoY, logoW, logoH, null)
         val logoBottomY = logoY + logoH
 
         // ── Heading: Catamaran ExtraBold, 32px artboard → 47px output ────────────
