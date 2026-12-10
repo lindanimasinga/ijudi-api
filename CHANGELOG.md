@@ -1,5 +1,70 @@
 # Changelog
 
+## [1.20.0] — 2026-12-10
+
+**Status:** Release branch `release/1.20.0` cut from `develop` @ `b805a421` on 2026-12-10. Pending merge to `master`.
+
+**Release type:** Feature (P2 — new functionality) with security hardening
+
+**Summary:** Adds optional DARK/LIGHT theme selection to `GET /generateQRCodes` and `GET /v2/generateQRCodes`, enforces a batchSize limit of 1–100, and gates both endpoints behind `ROLE_ADMIN` (previously public). PR #169 (`bugfix/sec-linkcode-auth`, SEC-LC-01 `/linkCode` authentication) is NOT included in this release.
+
+### Changes
+
+- [NEW] `feat(qr-card)`: Optional `theme` query parameter on `GET /generateQRCodes` and `GET /v2/generateQRCodes`. Accepted values: `DARK` (default — existing black background, white QR) or `LIGHT` (white background, `#212121` text and QR). Any other value returns HTTP 400. When a `theme` parameter is supplied, zip entry filenames carry a `_dark` or `_light` suffix to distinguish downloads. Introduces `CardTheme` enum. (commit `cb219327`, PR #168)
+- [IMPROVED] `feat(qr-card)`: `batchSize` validated 1–100 on both endpoints. Requests outside this range return HTTP 400. Previously the parameter was unbounded, allowing arbitrarily large zip generation. (commit `cb219327`, PR #168)
+- [NEW] `@NoRepositoryBean` annotation added to `ProfileRepo` in `izinga-commons`. Prevents Spring from attempting to instantiate the abstract base repository. `StoreRepository` and `UserProfileRepo` (which extend it) are unaffected — they were and remain concrete instantiated beans. (commit `cb219327`, PR #168)
+- [NEW] `spring-security-test` added as a test-scope dependency; 25 new tests covering theme rendering, batchSize validation, ADMIN auth enforcement, and CORS preflight on the QR endpoints.
+
+### Breaking changes — behaviour change / security hardening
+
+`GET /generateQRCodes` and `GET /v2/generateQRCodes` now require `ROLE_ADMIN`. Previously these endpoints were public (no authentication required). After this release:
+
+- An unauthenticated request returns **HTTP 401**.
+- An authenticated request by a non-ADMIN user returns **HTTP 403**.
+
+**Consumer impact:** The only known consumer is `izinga-onboarding`. It has been sending a Firebase Bearer token (ADMIN user) to this endpoint since v1.27.0, which shipped to production earlier on 2026-12-10. No other caller exists in any iZinga repo. No deploy-order dependency remains.
+
+### Not in this release
+
+PR #169 `bugfix/sec-linkcode-auth` (SEC-LC-01 — `/linkCode/{code}` authentication hardening) is intentionally excluded. It remains open on `develop` for Lindani Masinga to merge himself. `GET /linkCode/{code}` remains public in this release.
+
+### Deployment sequence
+
+1. `ijudi-api` only. No frontend deploy required. `izinga-onboarding` v1.27.0 is already live and already sends auth tokens.
+2. Deploy = push `master` after `git flow release finish`, which triggers `.github/workflows/aws-ecr-push.yml`: build (JDK 17) + tests, ECR push (af-south-1), ECS rolling deploy.
+3. **Do NOT open a pull request from `release/1.20.0` to `master`.** The workflow triggers on `pull_request` to `master` and would deploy the PR head to production immediately.
+4. Preferred window: 05:00–07:00 SAST.
+
+### Rollback steps
+
+1. ECS rolling deploy of the previous image tagged for `1.19.0` (commit `b0f9c01f`) in the `ijudi-api-service` service on the `ijudi-api` cluster (af-south-1). This restores public `/generateQRCodes` — notify Lindani immediately.
+2. `izinga-onboarding` v1.27.0 is unaffected by rollback (it already sends auth tokens, and the 1.19.0 endpoint accepted them too).
+3. LIGHT card generation will be lost on rollback — no persisted data is affected.
+4. Notify Lindani Masinga immediately with reason for rollback.
+
+### Smoke test plan
+
+1. `GET /generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms ADMIN-only gate is live.
+2. `GET /v2/generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms v2 endpoint also gated.
+3. `GET /linkCode/ZZZZZ` with no auth header → **HTTP 200**. Confirms `/linkCode` remains public (not in this release).
+4. `OPTIONS /generateQRCodes?batchSize=1` with `Origin: https://onboarding-izinga.web.app`, `Access-Control-Request-Method: GET`, `Access-Control-Request-Headers: authorization,app-version` → **HTTP 200** with correct `Access-Control-Allow-Headers`. Confirms CORS preflight still passes for onboarding frontend.
+5. Any public GET (e.g. `/v2/store?longitude=28&latitude=-26&range=5`) → **HTTP 200**. Confirms general API health after deploy.
+
+### Post-deployment monitoring
+
+- **15 min**: Confirm `/generateQRCodes` returns 401 for unauthenticated requests (smoke check 1); verify no 500-errors in ECS logs; confirm `izinga-onboarding` admin card generation flow still works (authenticated ADMIN token accepted).
+- **1 hour**: Confirm no regression in order placement, driver payout notifications (FEAT-001 from 1.19.0), or user profile updates.
+- **24 hours**: Growth & Analytics to watch for anomalies in order volume, sign-ups, or errors following the deploy.
+
+### Gate citations
+
+- AI Code Review (iZinga Code Reviewer): PASS on commit `cb219327` (PR #168). Full unscoped `./mvnw clean test` on JDK 17 run twice: 932 run / 0 failures / 0 errors / 4 skipped (both runs). `@NoRepositoryBean` safety verified. Matcher order and CORS preflight verified. Recorded at https://github.com/lindanimasinga/ijudi-api/pull/168#issuecomment-7595393566.
+- CI: PR run passed; `develop` push run 48610520441 on `b805a421` = success.
+- Live verification 2026-12-10: built jar of `b805a421` on `uat` profile; unauthenticated → 401 on both QR endpoints, `/linkCode` → 200, CORS preflight → 200; authenticated ADMIN: DARK and LIGHT batches downloaded, light pixel = white, zip filenames correct.
+- Product Owner sign-off: Lindani Masinga — direct dispatch 2026-12-10.
+
+---
+
 ## [1.19.0] — 2026-12-04
 
 **Status:** Release branch `release/1.19.0` cut from `develop` @ `7bc4d4c6` on 2026-12-04. Pending merge to `master`.
