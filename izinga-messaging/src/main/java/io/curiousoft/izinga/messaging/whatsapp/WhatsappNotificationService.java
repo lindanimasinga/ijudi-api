@@ -5,6 +5,7 @@ import io.curiousoft.izinga.commons.model.*;
 import io.curiousoft.izinga.messaging.whatsapp.lines.Audience;
 import io.curiousoft.izinga.messaging.whatsapp.lines.WhatsappSenderResolver;
 import io.curiousoft.izinga.messaging.whatsapp.templates.WhatsappTemplateRequest;
+import io.curiousoft.izinga.messaging.whatsapp.templates.WhatsappTemplateResponse;
 import io.curiousoft.izinga.messaging.whatsapp.templates.WhatsappTextRequest;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -1047,9 +1048,13 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
         // C-05: cooldown key — normalise phone to last-9 digits to handle all prefix variants
         String normalizedForKey = normalizePhoneForCooldownKey(phone);
         String cooldownKey = "PROFILE_LINK:" + normalizedForKey;
+        // C-04: derive last-4 for log output — never log the full number or the cooldown key
+        String last4 = normalizedForKey.length() >= 4
+                ? normalizedForKey.substring(normalizedForKey.length() - 4)
+                : normalizedForKey;
+
         if (!acquireCooldown(cooldownKey, cooldownWindowMillis)) {
-            // SEC-C-04: no raw phone in log
-            LOGGER.debug("[ProfileLink] Cooldown active for key={}", cooldownKey);
+            LOGGER.info("[ProfileLink] COOLDOWN — template={} to ...{}", templateName, last4);
             return ProfileLinkOutcome.COOLDOWN;
         }
 
@@ -1069,25 +1074,53 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             request.setTo(to);
             request.setTemplate(template);
 
-            whatsAppService.sendMessage(senderResolver.resolve(audience, storeId), request).execute();
-            LOGGER.debug("[ProfileLink] Sent template={} to ...{}", templateName,
-                    to.length() > 4 ? to.substring(to.length() - 4) : "****");
-            return ProfileLinkOutcome.SENT;
+            var response = whatsAppService.sendMessage(senderResolver.resolve(audience, storeId), request).execute();
+            if (response.isSuccessful()) {
+                // Extract wamid null-safely: messages list may be absent on some Meta test responses.
+                // Never log contacts — it contains the input phone (C-04).
+                String wamid = null;
+                WhatsappTemplateResponse body = response.body();
+                if (body != null && body.getMessages() != null && !body.getMessages().isEmpty()) {
+                    wamid = body.getMessages().get(0).getId();
+                }
+                LOGGER.info("[ProfileLink] Sent template={} to ...{} wamid={}", templateName, last4, wamid);
+                return ProfileLinkOutcome.SENT;
+            } else {
+                // HTTP 4xx/5xx — Meta rejected the send (wrong template name/language, number not on
+                // WhatsApp, token problem, rate limit, etc.). Release cooldown so caller can retry.
+                String errorBody = "(unreadable)";
+                try {
+                    errorBody = response.errorBody() != null ? response.errorBody().string() : "(no body)";
+                } catch (IOException ignored) {
+                    // errorBody already set to "(unreadable)"
+                }
+                LOGGER.error("[ProfileLink] Meta rejected template={} HTTP {}: {}",
+                        templateName, response.code(), errorBody);
+                releaseCooldown(cooldownKey, last4);
+                return ProfileLinkOutcome.FAILED;
+            }
         } catch (Exception e) {
             LOGGER.error("[ProfileLink] Failed to send template={}: {}", templateName, e.getMessage(), e);
             // NOTE-01: release the cooldown entry on failure so the caller can retry immediately.
-            // The entry was acquired pre-send to prevent a double-send race; deleting it on failure
-            // ensures FAILED does not block retries for the full cooldown window.
-            if (cooldownRepository != null) {
-                try {
-                    cooldownRepository.deleteById(cooldownKey);
-                    LOGGER.debug("[ProfileLink] Released cooldown for key={} after send failure", cooldownKey);
-                } catch (Exception deleteEx) {
-                    LOGGER.warn("[ProfileLink] Could not release cooldown for key={}: {}",
-                            cooldownKey, deleteEx.getMessage());
-                }
-            }
+            releaseCooldown(cooldownKey, last4);
             return ProfileLinkOutcome.FAILED;
+        }
+    }
+
+    /**
+     * NOTE-01 / C-04: releases the cooldown entry so the caller can retry immediately after
+     * a failed send. Logs at DEBUG on success and WARN on delete failure — using last-4 only,
+     * never the full cooldown key (which encodes the phone number).
+     */
+    private void releaseCooldown(String cooldownKey, String last4) {
+        if (cooldownRepository == null) {
+            return;
+        }
+        try {
+            cooldownRepository.deleteById(cooldownKey);
+            LOGGER.debug("[ProfileLink] Released cooldown for ...{} after send failure", last4);
+        } catch (Exception deleteEx) {
+            LOGGER.warn("[ProfileLink] Could not release cooldown for ...{}: {}", last4, deleteEx.getMessage());
         }
     }
 
