@@ -8,9 +8,9 @@ import io.curiousoft.izinga.messaging.whatsapp.WhatsappNotificationService;
 import io.curiousoft.izinga.messaging.whatsapp.lines.Audience;
 import io.curiousoft.izinga.ordermanagement.security.StoreScopeContext;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -45,8 +45,15 @@ class NotificationMcpControllerTest {
     @Mock private McpCaller mcpCaller;
     @Mock private AgentIdentityAuditService agentIdentityAuditService;
 
-    @InjectMocks
+    /** Constructed manually in {@link #setUp()} because the 4th param is a primitive long. */
     private NotificationMcpController controller;
+
+    @BeforeEach
+    void setUp() {
+        // 600_000 ms (10 min) cooldown — same as the production default
+        controller = new NotificationMcpController(
+                whatsappNotificationService, mcpCaller, agentIdentityAuditService, 600_000L);
+    }
 
     @AfterEach
     void clearContext() {

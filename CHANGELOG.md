@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Changes
+
+- [NEW] `feat(mcp)`: `send_profile_link_notification` MCP tool — sends the WhatsApp caller a Meta template button linking to their iZinga profile, payout balance, and iZinga card. Takes zero agent-supplied input; the backend resolves the caller's profile from the JWT phone and routes to the correct template (`izinga_driver_profile_link`, `izinga_ambassador_profile_link`, or `izinga_earn_profile_link`) based on `ProfileRoles`. Feature branch `feature/mcp-profile-link-notification`.
+- [IMPROVED] `WhatsappNotificationService.sendProfileLink()` — ADR-028-compatible cooldown (default 10 min, configurable via `mcp.profile.link.cooldown.millis`), tri-state `ProfileLinkOutcome` enum (SENT / COOLDOWN / FAILED).
+- [IMPROVED] `McpCaller.resolveCallerProfile()` — returns full `UserProfile` using the same three-prefix loop as `resolveUserId()` (C-02 tie-break: first prefix wins).
+- [IMPROVED] `NotificationMcpController` now carries static constants for the three profile-link templates and `TROLLEY_ASSISTANT_KEYS` (C-03). The null-audience gate (SEC-MCP-01) is enforced before any profile lookup.
+- [IMPROVED] `AiAgentConfigInitializer` seed prompt for `driver_support` updated with profile-link section (new environments only).
+- [DOCS] `ADR-029-amendment-01-profile-link-notification.md` added.
+- MCP tool count: 19 → **20**. `EXPECTED_TOOL_COUNT`, golden snapshot, and `McpArchitectureTest` updated. `McpAccessMatrixTest` has 6 new rows for the new tool.
+
+### Breaking changes
+
+None. All existing endpoints, enums, and contracts unchanged.
+
+---
+
 ## [1.22.0] — 2026-12-11
 
 **Status:** Release branch `release/1.22.0` cut from `develop` @ `0241b290` on 2026-12-11.
