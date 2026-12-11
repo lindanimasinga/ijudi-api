@@ -285,17 +285,11 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         g.drawImage(qrImage, tileX + QR_PAD, tileTopY + QR_PAD, qrModuleSize, qrModuleSize, null)
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
 
-        // ── Bottom group ─────────────────────────────────────────────────────────
-        val footerFS = sc(17).toFloat()   // = 25
-        val footerFont = catamaranRegular.deriveFont(footerFS)
-        val fMetrics = g.getFontMetrics(footerFont)
-        val footerTextH = fMetrics.ascent + fMetrics.descent
-        val footerBottom = stripeY - BOTTOM_PAD
-        val footerBaseline = footerBottom - fMetrics.descent
-        g.color = GREY
-        g.font = footerFont
-        g.drawString("www.izinga.co.za", (CARD_W - fMetrics.stringWidth("www.izinga.co.za")) / 2, footerBaseline)
-        val footerTop = footerBottom - footerTextH
+        // ── Bottom group: code box anchored sc(24) below QR tile, footer below code box ──
+        // Both D1 and D5 use the same ~24 artboard px gap between QR tile and code box.
+        // D5 has no trust line so the footer sits below the code box; remaining space
+        // above the stripe is intentional whitespace (as in the D5-friendly reference).
+        val tileBottomY = tileTopY + tileSz
 
         val codeVPad = sc(12)
         val codeFontSz = sc(32).toFloat()
@@ -304,11 +298,10 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         val codeTextH = cMetrics.ascent + cMetrics.descent
         val codeBoxH = codeVPad + codeTextH + codeVPad
         val codeBoxW = CARD_W - 2 * SIDE_MARGIN
-        val codeBoxMB = sc(8)   // = 12
-        val codeBoxBottom = footerTop - codeBoxMB
-        val codeBoxTop = codeBoxBottom - codeBoxH
+        val codeBoxTop = tileBottomY + sc(24)   // = tileBottomY + 35 — matches D1 visual gap
+        val codeBoxBottom = codeBoxTop + codeBoxH
         val codeBoxRadius = sc(8) * 2   // arc diameter = 24
-        // Code box: coral-tinted fill with thin border
+        // Code box: coral-tinted fill with thin coral border
         val cbBorder = 1
         g.color = D5_CODE_BORDER
         g.fillRoundRect(SIDE_MARGIN - cbBorder, codeBoxTop - cbBorder,
@@ -318,6 +311,16 @@ class QRCodeService(@Autowired val linkCodeUserRepo: LinkCodeUserRepository) {
         g.fillRoundRect(SIDE_MARGIN, codeBoxTop, codeBoxW, codeBoxH, codeBoxRadius, codeBoxRadius)
         g.color = NEAR_BLACK
         drawLetterSpaced(g, code, codeFont, 0.24, CARD_W / 2, codeBoxTop + codeVPad + cMetrics.ascent)
+
+        // Footer: www.izinga.co.za anchored sc(10) below the code box
+        val footerFS = sc(17).toFloat()   // = 25
+        val footerFont = catamaranRegular.deriveFont(footerFS)
+        val fMetrics = g.getFontMetrics(footerFont)
+        val footerMT = sc(10)   // = 15 — gap between code box bottom and footer top
+        val footerBaseline = codeBoxBottom + footerMT + fMetrics.ascent
+        g.color = GREY
+        g.font = footerFont
+        g.drawString("www.izinga.co.za", (CARD_W - fMetrics.stringWidth("www.izinga.co.za")) / 2, footerBaseline)
 
         g.dispose()
         return toBytes(template)
