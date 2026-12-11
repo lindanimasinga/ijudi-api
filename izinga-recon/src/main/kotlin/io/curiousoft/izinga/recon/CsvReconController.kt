@@ -1,7 +1,9 @@
 package io.curiousoft.izinga.recon
 
+import io.curiousoft.izinga.recon.payout.Payout
 import io.curiousoft.izinga.recon.payout.PayoutBundle
 import io.curiousoft.izinga.recon.payout.PayoutStage
+import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
@@ -23,11 +25,7 @@ class CsvReconController(val reconService: ReconService) {
             addHeader("Content-Disposition", "attachment; filename=\"shop-payout-bundle.csv\"")
         }
         val bundle = reconService.getCurrentPayoutBundleForShops()
-        // REQ-03: exclude zero/negative-total payouts — they remain PENDING for the next cycle.
-        val (included, excluded) = bundle.payouts.partition { it.total.signum() > 0 }
-        if (excluded.isNotEmpty()) {
-            logger.info("shop-payout-bundle: excluding {} payout(s) with zero or negative total — they remain PENDING", excluded.size)
-        }
+        val included = partitionWritable(bundle.payouts, "shop-payout-bundle", logger)
         val filteredBundle = PayoutBundle(type = bundle.type, payouts = included, createdBy = "izinga-system")
         payoutBundleToCsv(response.writer, filteredBundle)
         included.forEach { it.payoutStage = PayoutStage.PROCESSING }
@@ -41,11 +39,7 @@ class CsvReconController(val reconService: ReconService) {
         response.contentType = "application/csv"
         val fileName = "messenger-payout-bundle-${bundle.createdDate}.csv"
         response.addHeader("Content-Disposition", "attachment; filename=\"${fileName}\"")
-        // REQ-03: exclude zero/negative-total payouts — they remain PENDING for the next cycle.
-        val (included, excluded) = bundle.payouts.partition { it.total.signum() > 0 }
-        if (excluded.isNotEmpty()) {
-            logger.info("messenger-payout-bundle: excluding {} payout(s) with zero or negative total — they remain PENDING", excluded.size)
-        }
+        val included = partitionWritable(bundle.payouts, "messenger-payout-bundle", logger)
         val filteredBundle = PayoutBundle(type = bundle.type, payouts = included, createdBy = "izinga-system")
         payoutBundleToCsv(response.writer, filteredBundle)
         included.forEach { it.payoutStage = PayoutStage.PROCESSING }
@@ -59,11 +53,7 @@ class CsvReconController(val reconService: ReconService) {
         response.contentType = "application/csv"
         val fileName = "ambassador-payout-bundle-${bundle.createdDate}.csv"
         response.addHeader("Content-Disposition", "attachment; filename=\"${fileName}\"")
-        // REQ-03: exclude zero/negative-total payouts — they remain PENDING for the next cycle.
-        val (included, excluded) = bundle.payouts.partition { it.total.signum() > 0 }
-        if (excluded.isNotEmpty()) {
-            logger.info("ambassador-payout-bundle: excluding {} payout(s) with zero or negative total — they remain PENDING", excluded.size)
-        }
+        val included = partitionWritable(bundle.payouts, "ambassador-payout-bundle", logger)
         val filteredBundle = PayoutBundle(type = bundle.type, payouts = included, createdBy = "izinga-system")
         payoutBundleToCsv(response.writer, filteredBundle)
         included.forEach { it.payoutStage = PayoutStage.PROCESSING }
@@ -77,14 +67,41 @@ class CsvReconController(val reconService: ReconService) {
         response.contentType = "application/csv"
         val fileName = "referral-partner-payout-bundle-${bundle.createdDate}.csv"
         response.addHeader("Content-Disposition", "attachment; filename=\"${fileName}\"")
-        // REQ-03: exclude zero/negative-total payouts — they remain PENDING for the next cycle.
-        val (included, excluded) = bundle.payouts.partition { it.total.signum() > 0 }
-        if (excluded.isNotEmpty()) {
-            logger.info("referral-partner-payout-bundle: excluding {} payout(s) with zero or negative total — they remain PENDING", excluded.size)
-        }
+        val included = partitionWritable(bundle.payouts, "referral-partner-payout-bundle", logger)
         val filteredBundle = PayoutBundle(type = bundle.type, payouts = included, createdBy = "izinga-system")
         payoutBundleToCsv(response.writer, filteredBundle)
         included.forEach { it.payoutStage = PayoutStage.PROCESSING }
         reconService.updateBundle(filteredBundle)
     }
+}
+
+/**
+ * REQ-03 / REQ-account: shared partition helper used by all 4 CSV export endpoints.
+ *
+ * Returns the list of payouts that are safe to write to the FNB CSV file and flip to
+ * PROCESSING. A payout is excluded (stays PENDING) when any of the following is true:
+ *   - total <= 0  (zero/negative total — will be retried next cycle)
+ *   - toAccountNumber is blank or whitespace (FNB would reject the row)
+ *   - toBranchCode is blank or whitespace (FNB would reject the row)
+ *
+ * Logging:
+ *   - One INFO per call summarising excluded counts (by reason).
+ *   - One WARN per invalid-account/branch payout containing the payout id only.
+ *     Account numbers and phone numbers are NEVER logged.
+ */
+internal fun partitionWritable(payouts: List<Payout>, bundleType: String, logger: Logger): List<Payout> {
+    val (posTotal, zeroOrNeg) = payouts.partition { it.total.signum() > 0 }
+    val (valid, invalidAcct) = posTotal.partition {
+        it.toAccountNumber.isNotBlank() && it.toBranchCode.isNotBlank()
+    }
+    if (zeroOrNeg.isNotEmpty()) {
+        logger.info("{}: {} payout(s) with zero or negative total excluded — stay PENDING", bundleType, zeroOrNeg.size)
+    }
+    invalidAcct.forEach { p ->
+        logger.warn("{}: excluding payout {} — blank account number or branch code, stays PENDING", bundleType, p.id)
+    }
+    if (invalidAcct.isNotEmpty()) {
+        logger.info("{}: {} payout(s) excluded due to missing account or branch code — stay PENDING", bundleType, invalidAcct.size)
+    }
+    return valid
 }

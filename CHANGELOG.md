@@ -6,32 +6,41 @@
 
 **Release type:** Hotfix (P0 — production defect affecting every FNB payout CSV)
 
-**Summary:** Two production defects. BUG-7 (commit `2bca9bb4`) introduced RFC 4180 double-quoting of every CSV field; FNB BInSol rejects quoted fields with error 1506 "Invalid Item Amount", so every payout CSV since v1.17.0 has been rejected. Separately, `updatePayoutStatus` used `findByToIdAndPayoutStage` (single-result, throws `IncorrectResultSizeDataAccessException` for a toId with two PROCESSING payouts) which silently aborted the upload loop, skipping downstream completion events and WhatsApp notifications.
+**Summary:** Six defects fixed (four pre-existing, two in the original 1.23.1 scope). BUG-7 (commit `2bca9bb4`) introduced RFC 4180 double-quoting of every CSV field; FNB BInSol rejects quoted fields with error 1506 "Invalid Item Amount", so every payout CSV since v1.17.0 has been rejected. Separately, `updatePayoutStatus` used `findByToIdAndPayoutStage` (single-result, throws `IncorrectResultSizeDataAccessException` for a toId with two PROCESSING payouts) which silently aborted the upload loop, skipping downstream completion events and WhatsApp notifications. Additionally: the action date used `YYYY` (ISO week-based year) instead of `yyyy` (calendar year), causing dates 27–31 Dec to emit the following year; email notification columns wrote `yes` even with blank address, potentially charging FNB fees for empty notifications; payouts with blank account or branch code were included in the file (FNB rejects them); and field values containing non-ASCII characters (accented letters, emoji) were written verbatim into ASCII-only fields.
 
 ### Changes
 
 - [FIX] `CsvWriter.kt`: removed RFC 4180 double-quoting from `csvAppend` (REQ-01 / AC-01). Fields are now written as plain unquoted text; embedded commas, double-quote characters, and CR/LF are stripped from field values; leading/trailing whitespace is trimmed. This directly unblocks FNB error 1506.
 - [FIX] `CsvWriter.kt`: amount formatted to exactly 2 decimal places via `BigDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString()` — eliminates floating-point noise such as `35.300000000000004` (REQ-02 / AC-02).
 - [FIX] `CsvWriter.kt`: recipient name and own/recipient reference fields truncated to 20 characters (REQ-04 / AC-04).
-- [FIX] `CsvWriter.kt`: eWallet (type `S` and `D`) account numbers in international format (`+27XXXXXXXXX` or `27XXXXXXXXX`) normalised to local `0XXXXXXXXX`; type-1 (cheque/current) accounts matching a cellphone pattern produce a WARN log and are written as-is (REQ-05 / AC-05, AC-06). `resolveAccountNumber()` helper introduced; account numbers are never logged in full (last-4 or payout id only).
-- [FIX] `CsvReconController.kt`: payouts with `total <= 0` are partitioned and excluded before CSV generation and `updateBundle`; excluded payouts remain in PENDING state; excluded count logged at INFO (REQ-03 / AC-03).
+- [FIX] `CsvWriter.kt`: eWallet (type `S` and `D`) account numbers in international format (`+27XXXXXXXXX` or `27XXXXXXXXX`) normalised to local `0XXXXXXXXX`; type-1 (cheque/current) accounts matching a cellphone pattern produce a WARN log and are written as-is (REQ-05 / AC-05, AC-06). `resolveAccountNumber()` helper introduced; account numbers are never logged in full (payout id only).
+- [FIX] `CsvWriter.kt`: **action date year bug** — `DateTimeFormatter.ofPattern("dd-MM-YYYY")` used ISO week-based year (`YYYY`); on 2026-12-27..31 this emits `2027`, scheduling every payment one year late. Fixed to `dd-MM-yyyy` (calendar year). Date is derived using `ZoneId.of("Africa/Johannesburg")` (SA local time) rather than UTC, so midnight rollover at 22:00 UTC is handled correctly. A `Clock` parameter (default `Clock.systemDefaultZone()`) is injected for testability. (AC-date-01..04)
+- [FIX] `CsvWriter.kt`: **email notification columns** — previously wrote lowercase `yes` in EMAIL 1 NOTIFY even when `emailAddress` was null or blank, which FNB interprets as a notification request and charges fees. Now writes `Yes` + address (AN100) + subject (AN25) only when `emailAddress` is non-blank; otherwise all three email columns are empty. Subject is truncated to 25 chars, address to 100 chars. (AC-email-01..04)
+- [FIX] `CsvWriter.kt`: **character safety** — after comma/quote/CR/LF stripping, the sanitisation pipeline now applies Unicode NFD normalisation (decomposes accented chars into base + combining marks), then filters to printable ASCII only (code points 0x20–0x7E). Control characters, non-ASCII characters, combining marks, and emoji are all stripped. Example: `é` → `e`, `ë` → `e`, `😀` → (dropped). (AC-char-01..03)
+- [FIX] `CsvReconController.kt`: partitioning of payouts for CSV export consolidated into a single internal `partitionWritable()` function used by all 4 endpoints (no duplicated 8-line blocks). Excludes: `total <= 0` (stays PENDING, INFO logged), blank/whitespace `toAccountNumber` (stays PENDING, WARN per payout using payout id only — no account number logged), blank/whitespace `toBranchCode` (same). (REQ-03 / AC-03, AC-account)
 - [FIX] `ReconServiceImpl.kt`: `updatePayoutStatus` SHOP and MESSENGER handlers switched from `findByToIdAndPayoutStage` (single-result) to `findAllByToIdAndPayoutStage` (list); when >1 PROCESSING payout is found for the same toId, all are updated and a WARN is logged — no `IncorrectResultSizeDataAccessException` (REQ-06 / AC-07).
 - [FIX] `ReconServiceImpl.kt`: per-result and per-payout `try/catch` added so a save failure on one row does not abort the remaining rows; completion events and WhatsApp notifications fire for all successfully updated payouts (REQ-07 / AC-08).
 
 ### Tests added
 
 - `CsvWriterQuotingTest.kt`: 9 tests verifying REQ-01 unquoted sanitisation behaviour (rewritten from BUG-7 version).
-- `CsvWriterFnbFormatTest.kt`: 13 tests covering AC-01..AC-06 and the golden CSV structure (no double-quote, 3 FNB header rows, column header, 2dp amount precision, truncation, eWallet normalisation, type-1 WARN).
+- `CsvWriterFnbFormatTest.kt`: 11 tests covering AC-01..AC-06 and the golden CSV structure (no double-quote, 3 FNB header rows, column header, 2dp amount precision, truncation, eWallet normalisation, type-1 WARN).
+- `CsvWriterDateEmailCharTest.kt`: 12 tests — AC-date-01..04 (SAST date, week-year regression guard), AC-email-01..04 (blank/non-blank address, address/subject truncation), AC-char-01..03 (accented char, emoji, control char).
+- `PartitionWritableTest.kt`: 7 tests — zero/negative total excluded, blank account excluded, whitespace account excluded, blank branch code excluded, valid included, mixed partition.
 - `UpdatePayoutStatusFindAllTest.kt`: 5 tests covering AC-07 (2 PROCESSING payouts for same toId → both updated, no exception) and AC-08 (save/findAll exception on 1 of 10 rows → 9 remaining rows still processed, 9 events fired).
 - `PayoutFailureStatusUpdateTest.kt`, `PayoutCompletionNotificationTest.kt`, `ReconServiceImplTest.kt`, `ReferralPartnerPayoutStatusSyncTest.kt`: all PROCESSING-stage mock setups migrated from `findByToIdAndPayoutStage` → `findAllByToIdAndPayoutStage` returning lists.
 
 ### Breaking changes
 
-None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. The CSV output format change is intentional (reverts a regression) and is required for FNB BInSol compatibility.
+None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. The CSV output format changes are intentional (revert a regression and add missing FNB-required behaviour) and are required for FNB BInSol compatibility.
 
 ### Trade-off (AC-10)
 
 A field value that contains a comma (e.g. a store name "Food & Co, Durban") will have its comma stripped rather than quoted. This is the correct behaviour for FNB BInSol compatibility; RFC 4180 quoting is not supported by the FNB format.
+
+### Note — trailing-comma layout
+
+Each data row in the generated CSV ends with a trailing comma after the final field (produced by `csvAppend`). Pre-1.17.0 files accepted by FNB also had this layout. The column count is unchanged.
 
 ---
 
