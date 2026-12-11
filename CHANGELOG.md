@@ -1,5 +1,62 @@
 # Changelog
 
+## [1.22.0] — 2026-12-11
+
+**Status:** Release branch `release/1.22.0` cut from `develop` @ `0241b290` on 2026-12-11.
+
+**Release type:** Feature (P2 — new functionality)
+
+**Summary:** Replaces the QR card artwork in the admin card generator with Lindani's chosen D1 (dark) and D5 (light) brand designs. No API, endpoint, parameter, or contract change.
+
+### Changes
+
+- [NEW] `feat(qrcode)`: D1 dark card theme — dark background, iZinga purple brand strip, Catamaran + JetBrains Mono typography, official iZinga logo (white), trust line "Secure card payment via iZinga Pay", default heading "SCAN TO PAY". (commit `64b8c443`, PR #171)
+- [NEW] `feat(qrcode)`: D5 light card theme — light background, purple brand strip, same typography and logo (dark), no trust line, default heading "SCAN TO PAY". (commit `64b8c443`, PR #171)
+- [IMPROVED] Bundled OFL-licensed fonts: Catamaran ExtraBold + Regular, JetBrains Mono Bold. No external font dependency at runtime.
+- [IMPROVED] Official iZinga logo files (`izinga-logo-white.png`) added to `izinga-qrcode-generator` resources; no recolouring applied.
+- [IMPROVED] `QRCodeServiceTest.kt` extended with 21 pixel-level tests covering D1 and D5 heading, trust line (D1 only), logo placement, and QR decode integrity. Module total: 29/29 tests.
+- [IMPROVED] Feature brief `QR-CARD-01-d1-d5-brand-designs.md` added to `docs/feature-briefs/`.
+- [IMPROVED] `docs(qrcode)`: final design decisions confirmed in brief and test header comments (commit `1d16b252`).
+
+### Breaking changes
+
+None. `CardTheme` enum values (`DARK`, `LIGHT`, `DEFAULT`), `GET /generateQRCodes` and `GET /v2/generateQRCodes` parameter names, the 638×1011 PNG output dimensions, zip file naming, ADMIN-only gate, and all JWT/auth token structures are unchanged.
+
+### Not in this release
+
+- PR #169 `bugfix/sec-linkcode-auth` (SEC-LC-01): excluded, in a separate worktree.
+- Tiered pricing on the welcome page (coming-soon state): separate release.
+- Bootstrap 4/5 utility shim for `izinga-onboarding`: separate release.
+
+### Deployment sequence
+
+1. `ijudi-api` only. No frontend deploy required for this change.
+2. Deploy = push `master` after `git flow release finish`, which triggers `.github/workflows/aws-ecr-push.yml`: build (JDK 17) + tests, ECR push (af-south-1), ECS rolling deploy.
+3. Preferred window: 05:00–07:00 SAST.
+
+### Rollback steps
+
+1. ECS rolling deploy of the previous image tagged for `1.21.0` (commit `81c130b7`) in the `ijudi-api-service` service on the `ijudi-api` cluster (af-south-1). Card artwork reverts to 1.21.0 rendering.
+2. No database migrations in this release — rollback is clean with no data-recovery concern.
+3. Notify Lindani Masinga immediately with reason for rollback.
+
+### Smoke test plan
+
+1. `GET /generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms ADMIN-only gate remains live.
+2. `GET /v2/generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms v2 endpoint also still gated.
+3. `GET /linkCode/ZZZZZ` with no auth header → **HTTP 200**. Confirms `/linkCode` remains public.
+4. Any public GET (e.g. `/v2/store?longitude=28&latitude=-26&range=5`) → **HTTP 200**. Confirms general API health after deploy.
+5. ADMIN generates one DARK card from `/admin/cards`: confirm iZinga logo appears, heading reads "SCAN TO PAY", trust line reads "Secure card payment via iZinga Pay", and the QR code scans to the expected URL.
+6. ADMIN generates one LIGHT card from `/admin/cards`: confirm iZinga logo appears, heading reads "SCAN TO PAY", no trust line is printed, and the QR code scans to the expected URL.
+
+### Post-deployment monitoring
+
+- **15 min**: Confirm `/generateQRCodes` still returns 401 for unauthenticated requests (smoke check 1); verify no 500-errors in ECS logs.
+- **1 hour**: Confirm no regression in order placement, driver payout notifications, or user profile updates.
+- **24 hours**: Growth & Analytics to watch for anomalies in order volume, sign-ups, or errors following the deploy.
+
+---
+
 ## [1.21.0] — 2026-12-10
 
 **Status:** Release branch `release/1.21.0` cut from `develop` @ `37cab994` on 2026-12-10. Pending merge to `master`.
