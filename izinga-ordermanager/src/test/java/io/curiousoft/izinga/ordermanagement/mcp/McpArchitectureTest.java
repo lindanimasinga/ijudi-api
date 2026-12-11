@@ -34,16 +34,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * ADR-026 / ADR-029: ArchUnit architectural rules R1–R7 for MCP controller-layer separation.
  *
- * <p>Phase 6 lock-down complete — all 19 tools now live on {@code @McpToolController} beans
+ * <p>Phase 6 lock-down complete — all 20 tools now live on {@code @McpToolController} beans
  * (create_user removed from the MCP surface in Phase 2b, Lindani 2026-11-05;
- * two notification tools added in ADR-029).
+ * two notification tools added in ADR-029; send_profile_link_notification added ADR-029 amendment).
  * LEGACY_EXCLUSIONS removed. R1, R4 hard-fail with no exemptions. {@code allowEmptyShould}
  * removed everywhere. Rule R6 passes unconditionally.</p>
  *
  * <p>Non-vacuity guards ensure:
  * <ul>
  *   <li>(a) Zero R1 violators — no class outside {@code ..mcp..} has {@code @Tool} methods.</li>
- *   <li>(b) The importer finds exactly 19 {@code @Tool} methods across exactly 7 controller classes.</li>
+ *   <li>(b) The importer finds exactly 20 {@code @Tool} methods across exactly 7 controller classes.</li>
  *   <li>(c) R7 is live — {@link R7ViolatorFixture} is flagged as a violation.</li>
  * </ul>
  * </p>
@@ -353,7 +353,7 @@ class McpArchitectureTest {
      *
      * <p>Expected controllers (7): {@code OrderCreationMcpController}, {@code DocumentUploadMcpController},
      * {@code UserMcpController}, {@code OrderMcpController}, {@code StoreMcpController},
-     * {@code PayoutMcpController}, {@code NotificationMcpController}.</p>
+     * {@code PayoutMcpController}, {@code NotificationMcpController} (3 tools: ADR-029 + amendment).</p>
      */
     @Test
     void nonVacuityGuard_a_zeroR1ViolatorsAllToolClassesAreControllers() {
@@ -384,23 +384,23 @@ class McpArchitectureTest {
     // ---- Non-vacuity guard (b): exactly 19 @Tool methods across 7 controller classes ----
 
     /**
-     * Non-vacuity guard (b): ADR-026 Phase 6 / ADR-029.
+     * Non-vacuity guard (b): ADR-026 Phase 6 / ADR-029 / ADR-029 amendment.
      *
-     * <p>Sanity assertion that the importer finds exactly 19 {@code @Tool} methods across exactly
+     * <p>Sanity assertion that the importer finds exactly 20 {@code @Tool} methods across exactly
      * 7 {@code @McpToolController} classes (all in {@code ..ordermanagement.mcp..}). No legacy
      * service classes hold {@code @Tool} methods as of Phase 6.</p>
      *
      * <p>Expected controllers: {@code OrderCreationMcpController} (1), {@code DocumentUploadMcpController}
      * (4), {@code UserMcpController} (3), {@code OrderMcpController} (5), {@code StoreMcpController} (3),
-     * {@code PayoutMcpController} (1), {@code NotificationMcpController} (2) = 19 tools, 7 classes
+     * {@code PayoutMcpController} (1), {@code NotificationMcpController} (3) = 20 tools, 7 classes
      * (create_user removed from UserMcpController in Phase 2b, Lindani 2026-11-05;
-     * notification tools added in ADR-029).</p>
+     * notification tools added in ADR-029; send_profile_link_notification added ADR-029 amendment).</p>
      *
      * <p>If a new tool is added, {@code McpToolContractSnapshotTest}'s golden file must be updated
      * and this count must be bumped.</p>
      */
     @Test
-    void nonVacuityGuard_b_exactly19ToolMethodsAcross7Classes() {
+    void nonVacuityGuard_b_exactly20ToolMethodsAcross7Classes() {
         JavaClasses allProductionClasses = new ClassFileImporter()
                 .withImportOption(new ImportOption.DoNotIncludeTests())
                 .importPackages(
@@ -428,10 +428,11 @@ class McpArchitectureTest {
                 .collect(Collectors.toSet());
 
         assertThat(distinctToolNames)
-                .as("Expected exactly 19 distinct @Tool names across all production classes " +
-                        "(create_user removed Phase 2b; notification tools added ADR-029). " +
+                .as("Expected exactly 20 distinct @Tool names across all production classes " +
+                        "(create_user removed Phase 2b; notification tools added ADR-029; " +
+                        "send_profile_link_notification added ADR-029 amendment). " +
                         "Update the golden snapshot and this count if the tool count changes.")
-                .hasSize(19);
+                .hasSize(20);
 
         assertThat(classesWithToolMethods)
                 .as("Expected exactly 7 @McpToolController classes to hold @Tool methods " +
@@ -475,13 +476,13 @@ class McpArchitectureTest {
     // ---- Sanity: tool names are the expected 19 names -----------------------------------
 
     /**
-     * Verifies that the 19 {@code @Tool} method names exactly match the documented set.
+     * Verifies that the 20 {@code @Tool} method names exactly match the documented set.
      * Any rename breaks this test, which also breaks the contract snapshot.
      * create_user was removed from the MCP surface in ADR-026 Phase 2b (Lindani 2026-11-05).
-     * Two notification tools added in ADR-029.
+     * Two notification tools added in ADR-029; send_profile_link_notification added ADR-029 amendment.
      */
     @Test
-    void sanity_toolNamesAreTheExpected19() {
+    void sanity_toolNamesAreTheExpected20() {
         JavaClasses allProductionClasses = new ClassFileImporter()
                 .withImportOption(new ImportOption.DoNotIncludeTests())
                 .importPackages(
@@ -523,9 +524,10 @@ class McpArchitectureTest {
                 "recheck_required_documents",
                 // PayoutMcpController (1) — migrated from ReconServiceImpl in Phase 5
                 "get_payouts_for_user",
-                // NotificationMcpController (2) — ADR-029 WhatsApp outbound notification tools
+                // NotificationMcpController (3) — ADR-029 / ADR-029 amendment WhatsApp outbound notification tools
                 "send_landing_options_notification",
-                "send_shop_options_notification"
+                "send_shop_options_notification",
+                "send_profile_link_notification"
         );
     }
 

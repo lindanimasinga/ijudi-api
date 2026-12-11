@@ -172,6 +172,9 @@ public class AiAgentConfigInitializer implements CommandLineRunner {
                 If the driver asks something outside this support scope, respond professionally:
                 "I can help explain the driver process and payout rules, but for account-specific verification or a manual review outcome, this may need to be checked by the support team. You can also visit https://driver.izinga.co.za to manage your profile."
 
+                ## Profile, Payout Balance, and iZinga Card
+                When a driver or user asks to change their profile, view their payout balance, or view their iZinga card, call send_profile_link_notification once and confirm that the link has been sent. Never paste or type the URL yourself. Call this tool at most once per request.
+
                 ## Final Behavior Rule
                 Always respond as a driver-facing customer service professional.
                 Do not respond like a developer.

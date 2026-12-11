@@ -110,10 +110,10 @@ class McpToolContractSnapshotTest {
     private static final String GOLDEN_FILE_RESOURCE = "/mcp/tool-contract-snapshot.json";
     private static final String UPDATE_FLAG = "mcp.contract.update";
 
-    private static final int EXPECTED_TOOL_COUNT = 19;
+    private static final int EXPECTED_TOOL_COUNT = 20;
 
-    // ---- All 19 expected tool names (alphabetical) — create_user removed ADR-026 Phase 2b;
-    //      notification tools added ADR-029 ----
+    // ---- All 20 expected tool names (alphabetical) — create_user removed ADR-026 Phase 2b;
+    //      notification tools added ADR-029; send_profile_link_notification added ADR-029 amendment ----
     private static final List<String> EXPECTED_TOOL_NAMES = Arrays.asList(
             "attach_uploaded_document_to_user_tag",
             "create_document_upload_session",
@@ -132,6 +132,7 @@ class McpToolContractSnapshotTest {
             "get_required_documents_for_user",
             "recheck_required_documents",
             "send_landing_options_notification",
+            "send_profile_link_notification",
             "send_shop_options_notification",
             "start_order"
     );
@@ -241,7 +242,7 @@ class McpToolContractSnapshotTest {
         PayoutMcpController payoutMcpController =
                 new PayoutMcpController(reconService, mcpCaller, agentIdentityAuditService);
         NotificationMcpController notificationMcpController =
-                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService);
+                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService, 600_000L);
 
         java.util.Map<String, Object> controllerBeans = new java.util.HashMap<>();
         controllerBeans.put("orderCreationMcpController", orderCreationController);
@@ -288,7 +289,7 @@ class McpToolContractSnapshotTest {
     // ---- Structural assertions (independent of golden file) -----------------------------
 
     @Test
-    void providerHasExactly19Tools() {
+    void providerHasExactly20Tools() {
         ToolCallback[] tools = provider.getToolCallbacks();
         assertThat(tools)
                 .as("Expected exactly %d MCP tools", EXPECTED_TOOL_COUNT)

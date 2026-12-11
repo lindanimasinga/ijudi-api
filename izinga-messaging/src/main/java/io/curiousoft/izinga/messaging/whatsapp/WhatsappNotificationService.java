@@ -915,7 +915,15 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
     }
 
     /**
-     * ADR-028: Acquires a notification cooldown slot for the given key.
+     * ADR-028: Acquires a notification cooldown slot for the given key using the default 24-hour window.
+     * Delegates to {@link #acquireCooldown(String, long)}.
+     */
+    private boolean acquireCooldown(String cooldownKey) {
+        return acquireCooldown(cooldownKey, COOLDOWN_MILLIS);
+    }
+
+    /**
+     * ADR-028: Acquires a notification cooldown slot for the given key with a configurable window.
      *
      * <p>Returns {@code true} if the notification should be sent (cooldown acquired or stale).
      * Returns {@code false} if the cooldown is active and the notification should be suppressed.</p>
@@ -925,12 +933,17 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
      *   <li>If {@code cooldownRepository} is null (test mode), always return {@code true}.</li>
      *   <li>Insert a new cooldown document. If the insert succeeds, return {@code true}.</li>
      *   <li>On {@link DuplicateKeyException}: read the existing record. If its {@code createdAt}
-     *       is older than 24 hours (TTL monitor has not yet deleted it), overwrite and return
-     *       {@code true}. Otherwise return {@code false} (suppress).</li>
+     *       is older than {@code windowMillis}, overwrite and return {@code true}.
+     *       Otherwise return {@code false} (suppress).</li>
      * </ol>
      * </p>
+     *
+     * @param cooldownKey  the unique key identifying this cooldown slot
+     * @param windowMillis the cooldown window in milliseconds; callers with shorter windows (e.g. 10 min)
+     *                     pass a value smaller than the TTL-index expiry (86400 s), so the staleness
+     *                     check in the DuplicateKeyException handler fires sooner
      */
-    private boolean acquireCooldown(String cooldownKey) {
+    private boolean acquireCooldown(String cooldownKey, long windowMillis) {
         if (cooldownRepository == null) {
             // No repository wired (e.g. test environments) — always send
             return true;
@@ -940,19 +953,19 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             cooldownRepository.insert(cooldown);
             return true; // cooldown slot acquired — proceed to send
         } catch (DuplicateKeyException e) {
-            // A cooldown record already exists. Check if it is stale (TTL lagging).
+            // A cooldown record already exists. Check if it is stale against the caller's window.
             return cooldownRepository.findById(cooldownKey)
                 .map(existing -> {
                     long ageMillis = System.currentTimeMillis() - existing.getCreatedAt().getTime();
-                    if (ageMillis >= COOLDOWN_MILLIS) {
-                        // Stale record (TTL monitor has not yet removed it) — overwrite and send
-                        LOGGER.info("[ADR-028] Stale cooldown for key {} (age {}ms) — overwriting and sending", cooldownKey, ageMillis);
+                    if (ageMillis >= windowMillis) {
+                        // Stale record (window expired or TTL lagging) — overwrite and send
+                        LOGGER.info("[ADR-028] Stale cooldown for key {} (age {}ms, window {}ms) — overwriting and sending", cooldownKey, ageMillis, windowMillis);
                         cooldown.setCreatedAt(new Date());
                         cooldownRepository.save(cooldown);
                         return true;
                     } else {
                         // Active cooldown — suppress notification
-                        LOGGER.info("[ADR-028] Notification suppressed for key {} — cooldown active (age {}ms)", cooldownKey, ageMillis);
+                        LOGGER.info("[ADR-028] Notification suppressed for key {} — cooldown active (age {}ms, window {}ms)", cooldownKey, ageMillis, windowMillis);
                         return false;
                     }
                 })
@@ -968,6 +981,106 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
                     return true;
                 });
         }
+    }
+
+    // ---- Outcome enum for sendProfileLink ------------------------------------------------
+
+    /**
+     * C-05 / ADR-029 amendment: tri-state result returned by {@link #sendProfileLink}.
+     */
+    public enum ProfileLinkOutcome {
+        /** Template message dispatched successfully. */
+        SENT,
+        /** Cooldown window active — message was suppressed to avoid flooding. */
+        COOLDOWN,
+        /** WhatsApp API call failed (absorbed; logged at ERROR). */
+        FAILED
+    }
+
+    // ---- sendProfileLink -----------------------------------------------------------------
+
+    /**
+     * ADR-029 amendment: MCP tool backing method — sends the caller a WhatsApp template message
+     * with a static URL button linking to their iZinga profile portal.
+     *
+     * <p>Template names (approved-pending in Meta, language "en", category UTILITY):
+     * <ul>
+     *   <li>{@code izinga_driver_profile_link} — for MESSENGER / MESSENGER_ADMIN roles</li>
+     *   <li>{@code izinga_ambassador_profile_link} — for AMBASSADOR role</li>
+     *   <li>{@code izinga_earn_profile_link} — for all other roles (CUSTOMER, STORE, STORE_ADMIN,
+     *       REFERRAL_PARTNER, ADMIN, Trolley Assistants)</li>
+     * </ul>
+     * Templates have NO variables — the send payload carries only {@code name} and {@code language}
+     * (no {@code components}) because the button URL is static.</p>
+     *
+     * <p>C-05: cooldown — at most one notification per {@code PROFILE_LINK:<normalised-phone>} key
+     * within {@code cooldownWindowMillis}. The window is a config property
+     * ({@code mcp.profile.link.cooldown.millis}); default 10 minutes.</p>
+     *
+     * <p>Exception handling: all failures are absorbed; the method never throws. Cooldown repository
+     * null means test mode — no cooldown check is applied (always sends).</p>
+     *
+     * @param phone               caller's phone number (any prefix format; normalised internally)
+     * @param templateName        Meta-approved template name, determined by the caller's role
+     * @param audience            caller's JWT audience, used by {@link WhatsappSenderResolver}
+     *                            to pick the correct branded WhatsApp sender line
+     * @param storeId             caller's permitted store scope (nullable), passed to the resolver
+     * @param cooldownWindowMillis cooldown window in milliseconds (e.g. 600_000 for 10 min)
+     * @return {@link ProfileLinkOutcome#COOLDOWN} if suppressed, {@link ProfileLinkOutcome#SENT} on
+     *         success, {@link ProfileLinkOutcome#FAILED} if the API call failed
+     */
+    public ProfileLinkOutcome sendProfileLink(String phone, String templateName,
+                                              Audience audience, @Nullable String storeId,
+                                              long cooldownWindowMillis) {
+        if (phone == null || phone.isBlank()) {
+            LOGGER.warn("[ProfileLink] phone is null or blank — cannot send");
+            return ProfileLinkOutcome.FAILED;
+        }
+
+        // C-05: cooldown key — normalise phone to last-9 digits to handle all prefix variants
+        String normalizedForKey = normalizePhoneForCooldownKey(phone);
+        String cooldownKey = "PROFILE_LINK:" + normalizedForKey;
+        if (!acquireCooldown(cooldownKey, cooldownWindowMillis)) {
+            // SEC-C-04: no raw phone in log
+            LOGGER.debug("[ProfileLink] Cooldown active for key={}", cooldownKey);
+            return ProfileLinkOutcome.COOLDOWN;
+        }
+
+        try {
+            String to = phone.startsWith("0") ? phone.replaceFirst("0", "+27") : phone;
+
+            // Template has NO variables — send with only name + language, no components array.
+            var language = new WhatsappTemplateRequest.Language();
+            language.setCode("en");
+
+            var template = new WhatsappTemplateRequest.Template();
+            template.setName(templateName);
+            template.setLanguage(language);
+            // No components: static URL button, no body/header variables.
+
+            WhatsappTemplateRequest request = new WhatsappTemplateRequest();
+            request.setTo(to);
+            request.setTemplate(template);
+
+            whatsAppService.sendMessage(senderResolver.resolve(audience, storeId), request).execute();
+            LOGGER.debug("[ProfileLink] Sent template={} to ...{}", templateName,
+                    to.length() > 4 ? to.substring(to.length() - 4) : "****");
+            return ProfileLinkOutcome.SENT;
+        } catch (Exception e) {
+            LOGGER.error("[ProfileLink] Failed to send template={}: {}", templateName, e.getMessage(), e);
+            return ProfileLinkOutcome.FAILED;
+        }
+    }
+
+    /**
+     * Normalises a phone number to its last 9 digits (digits only) for use as a cooldown key.
+     * This ensures "+27821234567", "0821234567", and "27821234567" all produce the same key.
+     * Returns an empty string for null or numbers shorter than 1 digit.
+     */
+    static String normalizePhoneForCooldownKey(@Nullable String phone) {
+        if (phone == null) return "";
+        String digitsOnly = phone.replaceAll("[^0-9]", "");
+        return digitsOnly.length() >= 9 ? digitsOnly.substring(digitsOnly.length() - 9) : digitsOnly;
     }
 
     @Override
