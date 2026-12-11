@@ -84,7 +84,7 @@ import static org.mockito.Mockito.*;
 /**
  * ADR-026 D5 / REQ-05 / REQ-13: Full MCP access-control matrix characterization test — ROUND 2.
  *
- * <p><strong>Coverage</strong>: ALL 19 tools × {null/tokenless, DRIVER, CUSTOMER, STORE, ADMIN, OTP}
+ * <p><strong>Coverage</strong>: ALL 20 tools × {null/tokenless, DRIVER, CUSTOMER, STORE, ADMIN, OTP}
  * × {OWN, OTHER, N/A} through the tool-callback path ({@link ToolCallback#call(String)}).
  * create_user removed from the MCP surface in ADR-026 Phase 2b (Lindani 2026-11-05).
  * send_landing_options_notification and send_shop_options_notification added in ADR-029.
@@ -303,8 +303,9 @@ class McpAccessMatrixTest {
         PayoutMcpController payoutMcpController =
                 new PayoutMcpController(reconService, mcpCaller, agentIdentityAuditService);
         // ADR-029: NotificationMcpController added — owns send_landing/shop_options_notification
+        // ADR-029 amendment: 4th arg is profileLinkCooldownMillis (default 10 min)
         NotificationMcpController notificationMcpController =
-                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService);
+                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService, 600_000L);
         Map<String, Object> controllerBeans = new HashMap<>();
         controllerBeans.put("orderCreationMcpController", orderCreationController);
         controllerBeans.put("documentUploadMcpController", documentUploadController);
@@ -367,6 +368,12 @@ class McpAccessMatrixTest {
         // that may call userProfileRepo.save() through the service.
         lenient().when(userProfileRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
+        // ADR-029 amendment: sendProfileLink returns SENT for all ALLOW matrix rows.
+        // Without this, the switch-on-enum in the controller NPEs on the mock default (null).
+        lenient().when(whatsappNotificationService.sendProfileLink(
+                anyString(), anyString(), any(), any(), anyLong()))
+                .thenReturn(WhatsappNotificationService.ProfileLinkOutcome.SENT);
+
         // Store queries for ALLOW cells
         lenient().when(storeRepository.findAll()).thenReturn(Collections.emptyList());
         lenient().when(storeRepository.findByOwnerId(anyString())).thenReturn(Collections.emptyList());
@@ -388,12 +395,12 @@ class McpAccessMatrixTest {
     }
 
     // ==================================================================================
-    // REQ-05 + REQ-13: Explicit literal outcome matrix — all 18 tools × all audiences
+    // REQ-05 + REQ-13: Explicit literal outcome matrix — all 20 tools × all audiences
     // All rows exercise the tool-callback path: toolCallbacks.get(toolName).call(json)
     // ==================================================================================
 
     /**
-     * Explicit literal outcome table for all 19 MCP tools × audience combinations (ADR-029 adds 2).
+     * Explicit literal outcome table for all 20 MCP tools × audience combinations (ADR-029 adds 3).
      *
      * <p>Row format: (toolName, audienceStr, callerPhone, permittedStoreId, json,
      * expectedOutcome, expectAuditCall, expectedMsg)
@@ -703,7 +710,17 @@ class McpAccessMatrixTest {
             row("send_shop_options_notification", "CUSTOMER", CALLER_PHONE, null,               notifJson, ALLOW, false, null),
             row("send_shop_options_notification", "STORE",    CALLER_PHONE, PERMITTED_STORE_ID, notifJson, ALLOW, false, null),
             row("send_shop_options_notification", "ADMIN",    CALLER_PHONE, null,               notifJson, ALLOW, false, null),
-            row("send_shop_options_notification", "OTP",      CALLER_PHONE, null,               notifJson, ALLOW, false, null)
+            row("send_shop_options_notification", "OTP",      CALLER_PHONE, null,               notifJson, ALLOW, false, null),
+
+            // ---- send_profile_link_notification (6 rows) — ADR-029 amendment, Tool 3 (gated) ----
+            // null audience → gate fires → DENY + audit call.
+            // authenticated audience → gate does not fire → ALLOW; downstream reaches sendProfileLink().
+            row("send_profile_link_notification", null,       null,         null,               notifJson, DENY,  true,  UNAUTHENTICATED_MSG),
+            row("send_profile_link_notification", "DRIVER",   CALLER_PHONE, null,               notifJson, ALLOW, false, null),
+            row("send_profile_link_notification", "CUSTOMER", CALLER_PHONE, null,               notifJson, ALLOW, false, null),
+            row("send_profile_link_notification", "STORE",    CALLER_PHONE, PERMITTED_STORE_ID, notifJson, ALLOW, false, null),
+            row("send_profile_link_notification", "ADMIN",    CALLER_PHONE, null,               notifJson, ALLOW, false, null),
+            row("send_profile_link_notification", "OTP",      CALLER_PHONE, null,               notifJson, ALLOW, false, null)
         );
     }
 
@@ -1042,6 +1059,16 @@ class McpAccessMatrixTest {
                 // ADR-029 Tool 2: @McpPublicTool — no gate. All rows reach sendShopOptions().
                 verify(whatsappNotificationService, atLeastOnce())
                         .sendShopOptions(anyString(), anyString());
+                break;
+
+            case "send_profile_link_notification":
+                // ADR-029 amendment Tool 3: Gated (null audience = DENY). ALLOW rows reach
+                // sendProfileLink() — post-gate proof. The callerProfile returned by
+                // userProfileRepo.findByMobileNumber("+27"+CALLER_LAST9) is a CUSTOMER profile,
+                // so the earn template is selected. sendProfileLink() receives the resolved phone,
+                // the template name, the audience and storeId.
+                verify(whatsappNotificationService, atLeastOnce())
+                        .sendProfileLink(anyString(), anyString(), any(), any(), anyLong());
                 break;
 
             default:
