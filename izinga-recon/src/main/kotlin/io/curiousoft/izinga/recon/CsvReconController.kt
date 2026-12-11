@@ -76,13 +76,15 @@ class CsvReconController(val reconService: ReconService) {
 }
 
 /**
- * REQ-03 / REQ-account: shared partition helper used by all 4 CSV export endpoints.
+ * REQ-03 / REQ-account / REQ-branch: shared partition helper used by all 4 CSV export endpoints.
  *
  * Returns the list of payouts that are safe to write to the FNB CSV file and flip to
  * PROCESSING. A payout is excluded (stays PENDING) when any of the following is true:
  *   - total <= 0  (zero/negative total — will be retried next cycle)
  *   - toAccountNumber is blank or whitespace (FNB would reject the row)
- *   - toBranchCode is blank or whitespace (FNB would reject the row)
+ *   - toBranchCode is blank or whitespace, AND account type is not eWallet (S) or Send Money (D).
+ *     For type S/D rows, a blank or wrong branch is overridden to 250655 at write time
+ *     (FNB Universal Branch Code), so the row is still valid and must NOT be excluded.
  *
  * Logging:
  *   - One INFO per call summarising excluded counts (by reason).
@@ -92,7 +94,8 @@ class CsvReconController(val reconService: ReconService) {
 internal fun partitionWritable(payouts: List<Payout>, bundleType: String, logger: Logger): List<Payout> {
     val (posTotal, zeroOrNeg) = payouts.partition { it.total.signum() > 0 }
     val (valid, invalidAcct) = posTotal.partition {
-        it.toAccountNumber.isNotBlank() && it.toBranchCode.isNotBlank()
+        val isEwallet = it.toType.code == "S" || it.toType.code == "D"
+        it.toAccountNumber.isNotBlank() && (isEwallet || it.toBranchCode.isNotBlank())
     }
     if (zeroOrNeg.isNotEmpty()) {
         logger.info("{}: {} payout(s) with zero or negative total excluded — stay PENDING", bundleType, zeroOrNeg.size)

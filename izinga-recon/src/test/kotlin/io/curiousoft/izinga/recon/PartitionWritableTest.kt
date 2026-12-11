@@ -10,16 +10,17 @@ import org.junit.jupiter.api.Test
 import org.slf4j.Logger
 
 /**
- * HOTFIX-1.23.1 — REQ-account / REQ-03: shared partition helper.
+ * HOTFIX-1.23.1 — REQ-account / REQ-03 / REQ-branch: shared partition helper.
  *
  * Tests for partitionWritable() — the internal top-level function called by all 4 CSV export
  * endpoints in CsvReconController. Verifies that:
  *   - Positive-total payouts with valid account and branch are included.
  *   - Zero-total payouts are excluded (stay PENDING).
  *   - Negative-total payouts are excluded (stay PENDING).
- *   - Blank account number payouts are excluded (stay PENDING).
+ *   - Blank account number payouts are excluded (stay PENDING) for all account types.
  *   - Whitespace-only account number payouts are excluded (stay PENDING).
- *   - Blank branch code payouts are excluded (stay PENDING).
+ *   - Blank branch code payouts are excluded (stay PENDING) for non-eWallet types.
+ *   - Type S (eWallet) payouts with blank branch code are INCLUDED (branch overridden to 250655 at write time).
  *   - A mix of valid and invalid payouts correctly partitions — only valid rows included.
  */
 class PartitionWritableTest {
@@ -30,7 +31,8 @@ class PartitionWritableTest {
         id: String,
         deliveryFee: Double = 50.0,
         accountNumber: String = "1234567890",
-        branchCode: String = "250655"
+        branchCode: String = "250655",
+        accType: BankAccType = BankAccType.CHEQUE
     ): MessengerPayout {
         val order = Order().also {
             it.id = "ord-$id"
@@ -38,7 +40,7 @@ class PartitionWritableTest {
         }
         return MessengerPayout(
             toId = id, toName = "Driver $id", toBankName = "FNB",
-            toType = BankAccType.CHEQUE, toAccountNumber = accountNumber,
+            toType = accType, toAccountNumber = accountNumber,
             toBranchCode = branchCode, fromReference = "ref", toReference = "ref",
             emailNotify = null, emailAddress = null, emailSubject = null,
             orders = mutableSetOf(order), payoutStage = PayoutStage.PENDING
@@ -104,5 +106,22 @@ class PartitionWritableTest {
         assertFalse(result.any { it.id == "zero" }, "zero-total must be excluded")
         assertFalse(result.any { it.id == "bad-acc" }, "blank-account must be excluded")
         assertFalse(result.any { it.id == "bad-branch" }, "blank-branch must be excluded")
+    }
+
+    @Test
+    fun `eWallet S type with blank branch code is included — branch overridden at write time`() {
+        // For type S (eWallet) and D (Send Money), a blank branch is valid: CsvWriter overrides
+        // it to FNB Universal Branch Code 250655. The payout must NOT be excluded by partitionWritable.
+        val ewalletBlankBranch = makeMessengerPayout(
+            "ewallet-blank-branch",
+            deliveryFee = 60.0,
+            accountNumber = "0831234567",
+            branchCode = "",
+            accType = BankAccType.EWALLET
+        )
+        val result = partitionWritable(listOf(ewalletBlankBranch), "test", logger)
+
+        assertEquals(1, result.size, "Type-S payout with blank branch must be included (branch override applies)")
+        assertEquals("ewallet-blank-branch", result[0].id)
     }
 }

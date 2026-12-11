@@ -34,6 +34,14 @@ class WriteCsvToResponse
     private const val MAX_EMAIL_SUBJ_LENGTH = 25
 
     /**
+     * FNB Universal Branch Code for eWallet (type code `S`) and Send Money (type code `D`)
+     * recipients. FNB SA CSV Import Guide: "For Payments to eWallet or Send Money recipients,
+     * please use the FNB Universal Branch Code: 250655". Any other branch code stored on a
+     * type-S or type-D payout is overridden to this value at write time.
+     */
+    private const val FNB_EWALLET_BRANCH = "250655"
+
+    /**
      * FNB Payment Action Date must be in SA local time (Africa/Johannesburg = UTC+2).
      * Server runs UTC; without an explicit zone the date would roll over at midnight UTC
      * (22:00 SAST) instead of midnight SAST, causing a one-day error for two hours each
@@ -94,7 +102,7 @@ class WriteCsvToResponse
             } else {
                 Triple("", "", "")
             }
-            writer.csvAppend(name, account, payout.toType.code, "${payout.toBranchCode}", amount, ownRef, recipRef,
+            writer.csvAppend(name, account, payout.toType.code, resolveBranchCode(payout), amount, ownRef, recipRef,
                 emailNotify, emailAddr, emailSubj,
                 "", "", "", "", "", "", "", "", "", "", "", "",   // EMAIL 2-5 (3 cols × 4 = 12)
                 "", "", "", "", "", "", "", "",                    // FAX 1-2  (4 cols × 2 = 8)
@@ -116,6 +124,24 @@ class WriteCsvToResponse
      * payout ID only (no phone number) and writes the value as-is — do not error or skip the row.
      * All other account types are written as-is.
      */
+    /**
+     * REQ-branch: For eWallet (type code `S`) and Send Money (type code `D`) recipients,
+     * always write FNB Universal Branch Code 250655, regardless of the stored value.
+     * When the stored branch differs, logs a WARN with the payout id only — no account
+     * or branch values are logged.
+     * All other account types use the stored branch code unchanged.
+     */
+    private fun resolveBranchCode(payout: Payout): String {
+        val code = payout.toType.code
+        if (code == "S" || code == "D") {
+            if (payout.toBranchCode != FNB_EWALLET_BRANCH) {
+                LOGGER.warn("payout {} branch overridden to 250655 for eWallet/Send Money", payout.id)
+            }
+            return FNB_EWALLET_BRANCH
+        }
+        return payout.toBranchCode
+    }
+
     private fun resolveAccountNumber(payout: Payout): String {
         val acc = payout.toAccountNumber
         val code = payout.toType.code
