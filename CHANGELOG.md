@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.23.1] — 2026-12-11
+
+**Status:** Hotfix branch `hotfix/fnb-payout-csv` cut from `master` @ `1.23.0` tag on 2026-12-11.
+
+**Release type:** Hotfix (P0 — production defect affecting every FNB payout CSV)
+
+**Summary:** Two production defects. BUG-7 (commit `2bca9bb4`) introduced RFC 4180 double-quoting of every CSV field; FNB BInSol rejects quoted fields with error 1506 "Invalid Item Amount", so every payout CSV since v1.17.0 has been rejected. Separately, `updatePayoutStatus` used `findByToIdAndPayoutStage` (single-result, throws `IncorrectResultSizeDataAccessException` for a toId with two PROCESSING payouts) which silently aborted the upload loop, skipping downstream completion events and WhatsApp notifications.
+
+### Changes
+
+- [FIX] `CsvWriter.kt`: removed RFC 4180 double-quoting from `csvAppend` (REQ-01 / AC-01). Fields are now written as plain unquoted text; embedded commas, double-quote characters, and CR/LF are stripped from field values; leading/trailing whitespace is trimmed. This directly unblocks FNB error 1506.
+- [FIX] `CsvWriter.kt`: amount formatted to exactly 2 decimal places via `BigDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString()` — eliminates floating-point noise such as `35.300000000000004` (REQ-02 / AC-02).
+- [FIX] `CsvWriter.kt`: recipient name and own/recipient reference fields truncated to 20 characters (REQ-04 / AC-04).
+- [FIX] `CsvWriter.kt`: eWallet (type `S` and `D`) account numbers in international format (`+27XXXXXXXXX` or `27XXXXXXXXX`) normalised to local `0XXXXXXXXX`; type-1 (cheque/current) accounts matching a cellphone pattern produce a WARN log and are written as-is (REQ-05 / AC-05, AC-06). `resolveAccountNumber()` helper introduced; account numbers are never logged in full (last-4 or payout id only).
+- [FIX] `CsvReconController.kt`: payouts with `total <= 0` are partitioned and excluded before CSV generation and `updateBundle`; excluded payouts remain in PENDING state; excluded count logged at INFO (REQ-03 / AC-03).
+- [FIX] `ReconServiceImpl.kt`: `updatePayoutStatus` SHOP and MESSENGER handlers switched from `findByToIdAndPayoutStage` (single-result) to `findAllByToIdAndPayoutStage` (list); when >1 PROCESSING payout is found for the same toId, all are updated and a WARN is logged — no `IncorrectResultSizeDataAccessException` (REQ-06 / AC-07).
+- [FIX] `ReconServiceImpl.kt`: per-result and per-payout `try/catch` added so a save failure on one row does not abort the remaining rows; completion events and WhatsApp notifications fire for all successfully updated payouts (REQ-07 / AC-08).
+
+### Tests added
+
+- `CsvWriterQuotingTest.kt`: 9 tests verifying REQ-01 unquoted sanitisation behaviour (rewritten from BUG-7 version).
+- `CsvWriterFnbFormatTest.kt`: 13 tests covering AC-01..AC-06 and the golden CSV structure (no double-quote, 3 FNB header rows, column header, 2dp amount precision, truncation, eWallet normalisation, type-1 WARN).
+- `UpdatePayoutStatusFindAllTest.kt`: 5 tests covering AC-07 (2 PROCESSING payouts for same toId → both updated, no exception) and AC-08 (save/findAll exception on 1 of 10 rows → 9 remaining rows still processed, 9 events fired).
+- `PayoutFailureStatusUpdateTest.kt`, `PayoutCompletionNotificationTest.kt`, `ReconServiceImplTest.kt`, `ReferralPartnerPayoutStatusSyncTest.kt`: all PROCESSING-stage mock setups migrated from `findByToIdAndPayoutStage` → `findAllByToIdAndPayoutStage` returning lists.
+
+### Breaking changes
+
+None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. The CSV output format change is intentional (reverts a regression) and is required for FNB BInSol compatibility.
+
+### Trade-off (AC-10)
+
+A field value that contains a comma (e.g. a store name "Food & Co, Durban") will have its comma stripped rather than quoted. This is the correct behaviour for FNB BInSol compatibility; RFC 4180 quoting is not supported by the FNB format.
+
+---
+
 ## [1.23.0] — 2026-12-11
 
 **Status:** Release branch `release/1.23.0` cut from `develop` @ `336262f5` on 2026-12-11.
