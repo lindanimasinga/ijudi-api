@@ -77,7 +77,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -107,7 +107,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -135,7 +135,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
         every { applicationEventPublisher.publishEvent(any<ApplicationEvent>()) } just runs
@@ -171,7 +171,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns payout
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
         val savedSlot = slot<ShopPayout>()
         every { shopPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -200,7 +200,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns payout
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
         val savedSlot = slot<ShopPayout>()
         every { shopPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
         every { applicationEventPublisher.publishEvent(any<ApplicationEvent>()) } just runs
@@ -229,7 +229,7 @@ class PayoutFailureStatusUpdateTest {
             )
         )
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns emptyList()
 
         sut.updatePayoutStatus(bundleResponse)
 
