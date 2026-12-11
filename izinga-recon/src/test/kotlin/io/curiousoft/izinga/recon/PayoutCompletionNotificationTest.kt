@@ -85,9 +85,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Sipho Dlamini", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -123,9 +123,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Thabo Nkosi", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -154,9 +154,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Lungelo Mthembu", null, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -183,9 +183,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeShopPayout(payoutId, shopId, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(shopId, PayoutStage.PROCESSING) } returns payout
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(shopId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { shopPayoutRepository.save(any()) } returnsArgument 0
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -214,9 +214,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Driver Name", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 

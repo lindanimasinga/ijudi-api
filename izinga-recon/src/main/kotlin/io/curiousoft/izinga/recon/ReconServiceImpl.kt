@@ -329,63 +329,116 @@ class ReconServiceImpl(
     override fun updatePayoutStatus(bundleResponse: PayoutBundleResults) {
         // GAP-3: on paid=false, revert PROCESSING→PENDING so the payout is re-exported in the
         // next CSV cycle. Also persist the failure reason and increment the attempt counter.
+        //
+        // REQ-06: use findAllByToIdAndPayoutStage for SHOP and MESSENGER (matches the existing
+        // AMBASSADOR/REFERRAL_PARTNER pattern) to avoid IncorrectResultSizeDataAccessException
+        // when a driver accumulates more than one PROCESSING payout.
+        // REQ-07: per-result try/catch — a failure on one row must not abort the remaining rows.
+
+        // ── SHOP ─────────────────────────────────────────────────────────────────
+        val shopProcessedToIds = mutableSetOf<String>()
+        val completedShopOrders = mutableListOf<Order>()
 
         bundleResponse.payoutItemResults
             .filter { it.type == PayoutType.SHOP }
-            .mapNotNull { result ->
-                shopPayoutRepo.findByToIdAndPayoutStage(result.toId, PayoutStage.PROCESSING)
-                    ?.let { payout ->
-                        payout.paid = result.paid
-                        payout.bundleId = bundleResponse.bundleId
-                        payout.attemptCount++
-                        if (result.paid) {
-                            payout.payoutStage = PayoutStage.COMPLETED
-                            payout.failureReason = null
-                        } else {
-                            payout.failureReason = result.message
-                            payout.payoutStage = PayoutStage.PENDING
-                            logger.warn(
-                                "shop payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
-                                payout.id, result.toId, payout.attemptCount, result.message
-                            )
-                        }
-                        shopPayoutRepo.save(payout)
-                        payout
+            .forEach { result ->
+                // REQ-06: first occurrence of a toId in the results list is applied; duplicates are skipped.
+                if (!shopProcessedToIds.add(result.toId)) {
+                    logger.warn("shop: duplicate result entry skipped (payout ids for this toId already processed)")
+                    return@forEach
+                }
+                try {
+                    val payouts = shopPayoutRepo.findAllByToIdAndPayoutStage(result.toId, PayoutStage.PROCESSING)
+                    if (payouts.size > 1) {
+                        logger.warn(
+                            "shop: multiple PROCESSING payouts found for same toId — payout ids: {}",
+                            payouts.map { it.id }
+                        )
                     }
-            }
-            .filter { it.paid }
-            .flatMap { it.orders }
-            .forEach {
-                applicationEventPublisher.publishEvent(
-                    OrderPayoutEvent(source = this, orderId = it.id!!, isStorePaid = true)
-                )
+                    payouts.forEach { payout ->
+                        try {
+                            payout.paid = result.paid
+                            payout.bundleId = bundleResponse.bundleId
+                            payout.attemptCount++
+                            if (result.paid) {
+                                payout.payoutStage = PayoutStage.COMPLETED
+                                payout.failureReason = null
+                            } else {
+                                payout.failureReason = result.message
+                                payout.payoutStage = PayoutStage.PENDING
+                                logger.warn(
+                                    "shop payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
+                                    payout.id, result.toId, payout.attemptCount, result.message
+                                )
+                            }
+                            shopPayoutRepo.save(payout)
+                            if (result.paid) {
+                                completedShopOrders.addAll(payout.orders)
+                            }
+                        } catch (e: Exception) {
+                            logger.error("shop: error updating payout {} for toId={}", payout.id, result.toId, e)
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.error("shop: error processing result for toId={}", result.toId, e)
+                }
             }
 
+        completedShopOrders.forEach { order ->
+            applicationEventPublisher.publishEvent(
+                OrderPayoutEvent(source = this, orderId = order.id!!, isStorePaid = true)
+            )
+        }
+
+        // ── MESSENGER ─────────────────────────────────────────────────────────────
         // FEAT-001: collect completed messenger payouts so we can both publish order events
         // and fire WhatsApp payout-completion notifications in the same pass.
-        val completedMessengerPayouts = bundleResponse.payoutItemResults
+        val messengerProcessedToIds = mutableSetOf<String>()
+        val completedMessengerPayouts = mutableListOf<MessengerPayout>()
+
+        bundleResponse.payoutItemResults
             .filter { it.type == PayoutType.MESSENGER }
-            .mapNotNull { result ->
-                messengerPayoutRepository.findByToIdAndPayoutStage(result.toId, PayoutStage.PROCESSING)
-                    ?.let { payout ->
-                        payout.paid = result.paid
-                        payout.attemptCount++
-                        if (result.paid) {
-                            payout.payoutStage = PayoutStage.COMPLETED
-                            payout.failureReason = null
-                        } else {
-                            payout.failureReason = result.message
-                            payout.payoutStage = PayoutStage.PENDING
-                            logger.warn(
-                                "messenger payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
-                                payout.id, result.toId, payout.attemptCount, result.message
-                            )
-                        }
-                        messengerPayoutRepository.save(payout)
-                        payout
+            .forEach { result ->
+                // REQ-06: first occurrence of a toId in the results list is applied; duplicates are skipped.
+                if (!messengerProcessedToIds.add(result.toId)) {
+                    logger.warn("messenger: duplicate result entry skipped (payout ids for this toId already processed)")
+                    return@forEach
+                }
+                try {
+                    val payouts = messengerPayoutRepository.findAllByToIdAndPayoutStage(result.toId, PayoutStage.PROCESSING)
+                    if (payouts.size > 1) {
+                        logger.warn(
+                            "messenger: multiple PROCESSING payouts found for same toId — payout ids: {}",
+                            payouts.map { it.id }
+                        )
                     }
+                    payouts.forEach { payout ->
+                        try {
+                            payout.paid = result.paid
+                            payout.attemptCount++
+                            if (result.paid) {
+                                payout.payoutStage = PayoutStage.COMPLETED
+                                payout.failureReason = null
+                            } else {
+                                payout.failureReason = result.message
+                                payout.payoutStage = PayoutStage.PENDING
+                                logger.warn(
+                                    "messenger payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
+                                    payout.id, result.toId, payout.attemptCount, result.message
+                                )
+                            }
+                            messengerPayoutRepository.save(payout)
+                            if (result.paid) {
+                                completedMessengerPayouts.add(payout)
+                            }
+                        } catch (e: Exception) {
+                            logger.error("messenger: error updating payout {} for toId={}", payout.id, result.toId, e)
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.error("messenger: error processing result for toId={}", result.toId, e)
+                }
             }
-            .filter { it.paid }
 
         completedMessengerPayouts
             .flatMap { it.orders }
