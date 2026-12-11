@@ -1,8 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [1.23.0] — 2026-12-11
+
+**Status:** Release branch `release/1.23.0` cut from `develop` @ `336262f5` on 2026-12-11.
+
+**Release type:** Feature (P2 — new functionality, additive only)
+
+**Summary:** New MCP tool `send_profile_link_notification` (PR #172). When a WhatsApp contact asks to change their profile, view payouts or view their iZinga card, the agent calls the tool and the backend sends the caller a Meta template button to their own dashboard: drivers / Driver Managers → driver.izinga.co.za, ambassadors → ambassador.izinga.co.za, Trolley Assistants and everyone else → earn.izinga.co.za.
+
+**Gates:** Code Review: PASS (iZinga Code Reviewer, 11 Dec 2026 — 966/0/0/4 ordermanager). Security design review: APPROVED WITH CONDITIONS, conditions C-02…C-06 implemented. Full unscoped `./mvnw clean test` on `c5f9dc5e`: BUILD SUCCESS, 0 failures, 0 errors in every module. Local UAT check: tool listed (20 tools), tokenless call refused with nothing sent. Meta templates `izinga_driver_profile_link`, `izinga_ambassador_profile_link`, `izinga_earn_profile_link` approved (Utility, English). Release authorised by Lindani Masinga in chat, 11 Dec 2026 ("release"). Live WhatsApp send test to follow after deploy.
 
 ### Changes
+
+- [FIX] `sendProfileLink()` checks `response.isSuccessful()` — a Meta 4xx/5xx is now FAILED (not SENT); successful sends log at INFO with template, last-4 and Meta message id; cooldown hits log at INFO; no phone number or cooldown key in any log line (C-04). (commit `c5f9dc5e`)
+- [FIX] A failed send releases the cooldown so the caller can retry immediately (NOTE-01). (commit `0021bb03`)
+- [IMPROVED] `driver_support` seed prompt (new environments only): per-result replies for Sent / COOLDOWN / PROFILE_NOT_FOUND / SEND_FAILED; plain dashboard link only on SEND_FAILED. (commit `0021bb03`)
 
 - [NEW] `feat(mcp)`: `send_profile_link_notification` MCP tool — sends the WhatsApp caller a Meta template button linking to their iZinga profile, payout balance, and iZinga card. Takes zero agent-supplied input; the backend resolves the caller's profile from the JWT phone and routes to the correct template (`izinga_driver_profile_link`, `izinga_ambassador_profile_link`, or `izinga_earn_profile_link`) based on `ProfileRoles`. Feature branch `feature/mcp-profile-link-notification`.
 - [IMPROVED] `WhatsappNotificationService.sendProfileLink()` — ADR-028-compatible cooldown (default 10 min, configurable via `mcp.profile.link.cooldown.millis`), tri-state `ProfileLinkOutcome` enum (SENT / COOLDOWN / FAILED).
