@@ -21,7 +21,7 @@
 - The QR content URL — remains `https://tips.izinga.co.za/tip?linkCode=<code>` on the backend and `https://tips.izinga.co.za/tip?messengerId=<userId>` in the onboarding screen
 - Any change to `CardTheme` enum value names, the endpoint shape, endpoint parameters, or zip/file naming
 - Any change to `cs-lifestyle`, `furniture-delivery-app`, or `ijudi` (Flutter) — shared models and enum values are unchanged
-- The D1 trust line ("Secure card payment via iZinga Pay") — excluded pending Lindani confirmation (see Decisions Needed below)
+- ~~The D1 trust line — excluded pending Lindani confirmation~~ **RESOLVED 2026-12-10: D1 carries the trust line; see Decision 1 below**
 - The Apple Wallet / Google Wallet integration (currently commented out)
 - Share text changes in Copy Link / Share buttons
 
@@ -72,7 +72,7 @@ The `#exportPdf` section renders:
 - Code box: `#2E2E2E` rectangle, corner radius 6 px artboard; 5-char code in monospace weight 700, artboard 32 px, letter-spacing 0.24 em, colour `#FFFFFF`, centred
 - Footer domain: `www.izinga.co.za`, artboard 20 px, colour `#888888`, centred
 - Bottom stripe: full-width, artboard 8 px height, three equal segments: `#D66247` (coral) | `#00A9A1` (teal) | `#BE833D` (gold), flush to card bottom
-- Trust line: EXCLUDED pending Lindani confirmation (see Decisions Needed #1)
+- Trust line: "Secure card payment via iZinga Pay", Catamaran Regular, artboard 20 px, colour `#888888`, centred, directly above `www.izinga.co.za` with artboard 6 px gap. **INCLUDED — Lindani confirmed 2026-12-10.** D5 does not carry this line.
 
 **REQ-A-05 (D5 — LIGHT):** The D5 card is rendered as follows. Design fragment: `/private/tmp/claude-501/s/768858513936/scratchpad/card-designs/fragments/D5-friendly.html`.
 - Background: solid `#FFFFFF`
@@ -219,7 +219,7 @@ No separate brief is required. The design specification is complete (D1 and D5 c
 
 ## Legal & Compliance Required
 
-No. The QR card carries no personal data (the QR encodes a 5-char code or existing messengerId; the name on the onboarding screen is the user's own name on their own device). No new data collection, consent flow, or regulatory category is introduced. The card is a print/display artefact. Catamaran is OFL 1.1; iZinga owns the wordmark. The D1 trust line ("Secure card payment via iZinga Pay") is excluded from the build pending Decision Needed #1; if Lindani confirms its inclusion a Marketing Strategist review of the claim wording is recommended before it ships.
+No. The QR card carries no personal data (the QR encodes a 5-char code or existing messengerId; the name on the onboarding screen is the user's own name on their own device). No new data collection, consent flow, or regulatory category is introduced. The card is a print/display artefact. Catamaran is OFL 1.1; iZinga owns the wordmark. The D1 trust line ("Secure card payment via iZinga Pay") was confirmed by Lindani on 2026-12-10 and is included in the D1 build. A Marketing Strategist review of the claim wording is recommended before the card is used in customer-facing campaigns.
 
 ---
 

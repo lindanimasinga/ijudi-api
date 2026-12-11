@@ -34,6 +34,10 @@ import javax.imageio.ImageIO
  * QR-SVC-13: D5 code box region contains a #FDF3F0 pixel (coral-tinted fill)
  * QR-SVC-14: 16-char heading "SCAN HERE TO PAY" fits within the safe margin at base font size
  * QR-SVC-15: font resources load at startup — companion object exposes non-null fonts
+ * QR-SVC-16: white logo resource is the official 904×352 file (byte-identical to onboarding assets)
+ * QR-SVC-17: full-colour logo resource is the official 1125×512 file
+ * QR-SVC-18: D1 logo area contains the orange brand colour from the official white wordmark
+ * QR-SVC-19: D1 has more #888888 pixels than D5 in lower region (trust line + www vs. www only)
  */
 @ExtendWith(MockitoExtension::class)
 class QRCodeServiceTest {
