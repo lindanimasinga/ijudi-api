@@ -82,7 +82,7 @@ import static org.assertj.core.api.Fail.fail;
 import static org.mockito.Mockito.when;
 
 /**
- * ADR-026 D5 REQ-04: Contract snapshot test for all 17 MCP tool definitions (Phase 4 complete; create_user removed Phase 2b).
+ * ADR-026 D5 REQ-04: Contract snapshot test for all 20 MCP tool definitions (Phase 4 complete; create_user removed Phase 2b).
  *
  * <p><strong>Golden file:</strong> {@code src/test/resources/mcp/tool-contract-snapshot.json}.
  * <br>To regenerate: {@code ./mvnw -pl izinga-ordermanager -am test -Dmcp.contract.update=true}</p>
@@ -226,7 +226,7 @@ class McpToolContractSnapshotTest {
                 storeStage1CommissionRepo, storeStage2CommissionRepo,
                 eventPublisher, new AmbassadorProperties(), null);
 
-        // ADR-026 Phase 1-5 / ADR-029: wire all real controllers so all 19 tool definitions appear in the snapshot
+        // ADR-026 Phase 1-5 / ADR-029: wire all real controllers so all 20 tool definitions appear in the snapshot
         // (create_user removed Phase 2b; notification tools added ADR-029).
         McpCaller mcpCaller = new McpCaller(userProfileRepo);
         OrderCreationMcpController orderCreationController =

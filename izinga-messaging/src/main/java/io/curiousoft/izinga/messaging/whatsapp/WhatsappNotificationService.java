@@ -1020,6 +1020,13 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
      * <p>Exception handling: all failures are absorbed; the method never throws. Cooldown repository
      * null means test mode — no cooldown check is applied (always sends).</p>
      *
+     * <p>NOTE-01 — cooldown release on failure: the cooldown entry is acquired <em>before</em> the
+     * WhatsApp call (prevents a double-send race when two concurrent requests arrive simultaneously).
+     * If the send fails, the cooldown entry is deleted so the caller can retry immediately without
+     * waiting out the full window. A successful send keeps the entry and returns
+     * {@link ProfileLinkOutcome#SENT}; a subsequent call within the window returns
+     * {@link ProfileLinkOutcome#COOLDOWN}.</p>
+     *
      * @param phone               caller's phone number (any prefix format; normalised internally)
      * @param templateName        Meta-approved template name, determined by the caller's role
      * @param audience            caller's JWT audience, used by {@link WhatsappSenderResolver}
@@ -1027,7 +1034,7 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
      * @param storeId             caller's permitted store scope (nullable), passed to the resolver
      * @param cooldownWindowMillis cooldown window in milliseconds (e.g. 600_000 for 10 min)
      * @return {@link ProfileLinkOutcome#COOLDOWN} if suppressed, {@link ProfileLinkOutcome#SENT} on
-     *         success, {@link ProfileLinkOutcome#FAILED} if the API call failed
+     *         success, {@link ProfileLinkOutcome#FAILED} if the API call failed (cooldown released)
      */
     public ProfileLinkOutcome sendProfileLink(String phone, String templateName,
                                               Audience audience, @Nullable String storeId,
@@ -1068,6 +1075,18 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             return ProfileLinkOutcome.SENT;
         } catch (Exception e) {
             LOGGER.error("[ProfileLink] Failed to send template={}: {}", templateName, e.getMessage(), e);
+            // NOTE-01: release the cooldown entry on failure so the caller can retry immediately.
+            // The entry was acquired pre-send to prevent a double-send race; deleting it on failure
+            // ensures FAILED does not block retries for the full cooldown window.
+            if (cooldownRepository != null) {
+                try {
+                    cooldownRepository.deleteById(cooldownKey);
+                    LOGGER.debug("[ProfileLink] Released cooldown for key={} after send failure", cooldownKey);
+                } catch (Exception deleteEx) {
+                    LOGGER.warn("[ProfileLink] Could not release cooldown for key={}: {}",
+                            cooldownKey, deleteEx.getMessage());
+                }
+            }
             return ProfileLinkOutcome.FAILED;
         }
     }

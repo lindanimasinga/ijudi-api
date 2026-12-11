@@ -61,7 +61,7 @@ class McpArchitectureTest {
 
     // ---- LEGACY_EXCLUSIONS removed in Phase 6 -------------------------------------------
     //
-    // All 17 @Tool methods now reside on @McpToolController beans in ..ordermanagement.mcp..
+    // All 20 @Tool methods now reside on @McpToolController beans in ..ordermanagement.mcp..
     // (create_user removed from the MCP surface in Phase 2b, Lindani 2026-11-05).
     // R1, R4, and the non-vacuity guards carry no exemptions as of ADR-026 Phase 6 lock-down.
 
@@ -381,7 +381,7 @@ class McpArchitectureTest {
                 .isEmpty();
     }
 
-    // ---- Non-vacuity guard (b): exactly 19 @Tool methods across 7 controller classes ----
+    // ---- Non-vacuity guard (b): exactly 20 @Tool methods across 7 controller classes ----
 
     /**
      * Non-vacuity guard (b): ADR-026 Phase 6 / ADR-029 / ADR-029 amendment.
@@ -473,7 +473,7 @@ class McpArchitectureTest {
                 .hasMessageContaining("empty value() array");
     }
 
-    // ---- Sanity: tool names are the expected 19 names -----------------------------------
+    // ---- Sanity: tool names are the expected 20 names -----------------------------------
 
     /**
      * Verifies that the 20 {@code @Tool} method names exactly match the documented set.

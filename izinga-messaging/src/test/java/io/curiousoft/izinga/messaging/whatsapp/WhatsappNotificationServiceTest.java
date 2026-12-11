@@ -808,16 +808,81 @@ class WhatsappNotificationServiceTest {
     }
 
     @Test
-    void sendProfileLink_whatsappSendThrows_returnsFailed() throws IOException {
+    void sendProfileLink_whatsappSendThrows_returnsFailed_andReleasesCooldown() throws IOException {
+        // NOTE-01: on send failure the cooldown entry must be deleted so the caller can retry.
         when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
                 .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
-        when(callMock.execute()).thenThrow(new IOException("network timeout"));
+        // Use doThrow to avoid calling the checked-exception method during stub setup
+        doThrow(new IOException("network timeout")).when(callMock).execute();
 
         WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
                 "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
 
         assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, result);
+        // NOTE-01: cooldown must be released (deleted) so the caller can retry immediately.
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+    }
+
+    /**
+     * NOTE-01: after a failed send (cooldown released), a second call must attempt the send again
+     * rather than returning COOLDOWN.
+     */
+    @Test
+    void sendProfileLink_failedSend_secondCallAttemptsSendAgain() throws IOException {
+        // First insert succeeds → cooldown acquired; execute() throws → cooldown deleted
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        // Use doThrow to safely stub a checked-exception method
+        doThrow(new IOException("first attempt fails")).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome first = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, first);
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+
+        // Second call: insert succeeds again (cooldown was released) → execute() succeeds → SENT
+        // Use doReturn to safely re-stub after a doThrow
+        doReturn(Response.success(new WhatsappTemplateResponse())).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome second = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, second);
+        // insert called twice (once per attempt)
+        verify(cooldownRepo, times(2)).insert(any(PayoutNotificationCooldown.class));
+    }
+
+    /**
+     * NOTE-01: after a successful send, the cooldown entry is kept — a second call within the
+     * window must return COOLDOWN (no double-send).
+     */
+    @Test
+    void sendProfileLink_successfulSend_secondCallReturnsCooldown() throws IOException {
+        // First call: insert succeeds → send succeeds → SENT; cooldown kept
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        WhatsappNotificationService.ProfileLinkOutcome first = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, first);
+        verify(cooldownRepo, never()).deleteById(anyString());
+
+        // Second call: insert throws DuplicateKeyException AND found record is fresh → COOLDOWN
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenThrow(new DuplicateKeyException("dup"));
+        var freshRecord = new PayoutNotificationCooldown(
+                "PROFILE_LINK:821234567",
+                new Date(System.currentTimeMillis() - 30_000L) // 30s ago — well within 10-min window
+        );
+        when(cooldownRepo.findById("PROFILE_LINK:821234567")).thenReturn(Optional.of(freshRecord));
+
+        WhatsappNotificationService.ProfileLinkOutcome second = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.COOLDOWN, second);
+        // WhatsApp service called only once — the second request was suppressed
+        verify(whatsAppService, times(1)).sendMessage(anyString(), any());
     }
 
     @Test
