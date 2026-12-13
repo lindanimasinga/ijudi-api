@@ -16,14 +16,17 @@ import org.springframework.stereotype.Service
 import org.springframework.web.client.RestTemplate
 
 @Service
-class DailyPayoutEmailNotificationService(
+internal class DailyPayoutEmailNotificationService(
         val userProfileRepo: UserProfileRepo,
         val storeRepository: StoreRepository,
         val reconService: ReconService,
         val ambassadorPayoutRepository: AmbassadorPayoutRepository,
         @Value("\${mailersend.apikey}") val apiKey: String,
         @Value("\${mailersend.template.daily-payout}") val dailyPayoutTemplate: String,
-        @Value("\${mailersend.template.ambassador-payout}") val ambassadorPayoutTemplate: String) {
+        @Value("\${mailersend.template.ambassador-payout}") val ambassadorPayoutTemplate: String,
+        // ONB-EWALLET-01b REQ-03: private lambda injected for testability; null → production HTTP sender.
+        // private visibility can safely reference the internal EmailRequest type.
+        private val mailSenderOverride: ((EmailRequest) -> Unit)? = null) {
 
     private val logger = LoggerFactory.getLogger(DailyPayoutEmailNotificationService::class.java)
     private val restTemplate = RestTemplate()
@@ -66,7 +69,7 @@ class DailyPayoutEmailNotificationService(
      *   emailSent is left as false (default) so the payout is still processed for disbursement.
      * - Each individual send attempt is wrapped in try/catch so a MailerSend failure on one
      *   payout does not abort the loop for the remaining payouts.
-     * - emailSent is set to true only when the MailerSend call returns successfully.
+     * - emailSent is set to true only when the send call returns successfully.
      * - PII: only payout ID (not email address or phone) is logged at WARN/ERROR level.
      */
     private fun sendPayoutEmail(payout: Payout) {
@@ -90,10 +93,14 @@ class DailyPayoutEmailNotificationService(
     }
 
     private fun postEmail(emailMessage: EmailRequest) {
-        val headers = HttpHeaders()
-        headers["Content-Type"] = "application/json"
-        headers["Authorization"] = "Bearer $apiKey"
-        val entity: HttpEntity<EmailRequest> = HttpEntity(emailMessage, headers)
-        restTemplate.postForEntity("https://api.mailersend.com/v1/email", entity, String::class.java)
+        val sender = mailSenderOverride ?: { req ->
+            val headers = HttpHeaders()
+            headers["Content-Type"] = "application/json"
+            headers["Authorization"] = "Bearer $apiKey"
+            val entity: HttpEntity<EmailRequest> = HttpEntity(req, headers)
+            val uri = java.net.URI("https://api.mailersend.com/v1/email")
+            restTemplate.postForEntity(uri, entity, String::class.java)
+        }
+        sender(emailMessage)
     }
 }

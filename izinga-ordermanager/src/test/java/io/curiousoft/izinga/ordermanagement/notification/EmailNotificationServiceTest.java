@@ -11,8 +11,10 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.DayOfWeek;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -62,6 +64,21 @@ public class EmailNotificationServiceTest {
         return p;
     }
 
+    /** Returns a minimal valid StoreProfile stub required by EmailNotificationService.notifyAdminNewOrder. */
+    private StoreProfile stubStore() {
+        Bank bank = new Bank();
+        bank.setName("FNB");
+        bank.setAccountId("1234567890");
+        bank.setBranchCode("250655");
+        bank.setType(BankAccType.CHEQUE);
+        return new StoreProfile(
+                StoreType.FOOD, "Test Store", "test-store",
+                "1 Test St", "https://img.url", "0812815707",
+                Collections.singletonList("food"),
+                Collections.singletonList(new BusinessHours(DayOfWeek.MONDAY, new Date(), new Date())),
+                "owner-id", bank);
+    }
+
     private Order sampleOrder() {
         Order order = new Order();
         order.setId("order-test");
@@ -85,12 +102,7 @@ public class EmailNotificationServiceTest {
         when(userProfileService.findByRole(ProfileRoles.ADMIN)).thenReturn(Arrays.asList(a1, a2));
 
         Order order = sampleOrder();
-        UserProfile customer = new UserProfile("Cust", UserProfile.SignUpReason.BUY, "addr", "https://img",
-                "+27811111111", ProfileRoles.CUSTOMER);
-        when(userProfileService.find("cust-id")).thenReturn(customer);
-        when(storeService.find("shop-id")).thenReturn(new StoreProfile());
-
-        // Should not throw; findByRole is called but MailerSend call is skipped
+        // No storeService.find stub needed: service returns early when all admin emails are blank
         emailNotificationService.notifyAdminNewOrder(order);
 
         // findByRole was consulted but no HTTP call should be attempted (service returns early)
@@ -109,11 +121,7 @@ public class EmailNotificationServiceTest {
         when(userProfileService.findByRole(ProfileRoles.ADMIN)).thenReturn(Arrays.asList(a1, a2));
 
         Order order = sampleOrder();
-        UserProfile customer = new UserProfile("Cust", UserProfile.SignUpReason.BUY, "addr", "https://img",
-                "+27811111111", ProfileRoles.CUSTOMER);
-        when(userProfileService.find("cust-id")).thenReturn(customer);
-        when(storeService.find("shop-id")).thenReturn(new StoreProfile());
-
+        // No storeService.find stub needed: service returns early when all admin emails are null
         emailNotificationService.notifyAdminNewOrder(order);
 
         verify(userProfileService).findByRole(ProfileRoles.ADMIN);
@@ -187,7 +195,7 @@ public class EmailNotificationServiceTest {
         UserProfile customer = new UserProfile("Cust", UserProfile.SignUpReason.BUY, "addr", "https://img",
                 "+27811111111", ProfileRoles.CUSTOMER);
         when(userProfileService.find("cust-id")).thenReturn(customer);
-        when(storeService.find("shop-id")).thenReturn(new StoreProfile());
+        when(storeService.find("shop-id")).thenReturn(stubStore());
 
         // This call will attempt HTTP (which fails in test) — the test asserts no NPE occurs
         // from null email handling, not that MailerSend succeeds

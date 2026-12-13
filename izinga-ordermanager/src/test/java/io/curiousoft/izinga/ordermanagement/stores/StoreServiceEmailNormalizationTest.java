@@ -91,7 +91,6 @@ class StoreServiceEmailNormalizationTest {
         UserProfile owner = ownerProfile("owner-email-01");
         StoreProfile store = storeProfile("owner-email-01", "");
         when(userProfileRepo.findById("owner-email-01")).thenReturn(Optional.of(owner));
-        when(storeRepository.findByOwnerId("owner-email-01")).thenReturn(null);
         when(storeRepository.save(any(StoreProfile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         storeService.create(store);
@@ -107,7 +106,6 @@ class StoreServiceEmailNormalizationTest {
         UserProfile owner = ownerProfile("owner-email-02");
         StoreProfile store = storeProfile("owner-email-02", null);
         when(userProfileRepo.findById("owner-email-02")).thenReturn(Optional.of(owner));
-        when(storeRepository.findByOwnerId("owner-email-02")).thenReturn(null);
         when(storeRepository.save(any(StoreProfile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         storeService.create(store);
@@ -122,7 +120,6 @@ class StoreServiceEmailNormalizationTest {
         UserProfile owner = ownerProfile("owner-email-03");
         StoreProfile store = storeProfile("owner-email-03", "store@example.com");
         when(userProfileRepo.findById("owner-email-03")).thenReturn(Optional.of(owner));
-        when(storeRepository.findByOwnerId("owner-email-03")).thenReturn(null);
         when(storeRepository.save(any(StoreProfile.class))).thenAnswer(inv -> inv.getArgument(0));
 
         storeService.create(store);
