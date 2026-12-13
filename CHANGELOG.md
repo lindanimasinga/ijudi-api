@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.23.2] — 2026-12-12
+
+**Status:** Hotfix branch `hotfix/redact-outbound-http-logs` cut from `master` @ `1.23.1` tag on 2026-12-12.
+
+**Release type:** Security Hotfix (P0 — active credential exposure in production CloudWatch logs)
+
+**Summary:** Replaced the hand-written logging interceptors in `WhatsAppFactory` and `ZoomSMSFactory` with OkHttp's `HttpLoggingInterceptor` (Level.BODY) backed by a new shared `MaskingHttpLogger`. The Meta WhatsApp system-user bearer token was appearing in CloudWatch at INFO on every outbound WhatsApp send (hundreds of occurrences per day); the ZoomConnect API token and account email were logged in URL query parameters on every SMS send. Both are now masked. Sending behaviour and Retrofit response-body readability are unaffected.
+
+**CEO decision 2026-12-12:** Request and response bodies continue to be logged at INFO (no change in log verbosity). Phone numbers embedded in logged bodies are masked to their last 4 digits (e.g. `+27831234847` → `...4847`). wamid strings (Meta message IDs, base64-encoded) are not affected by phone masking.
+
+### Changes
+
+- [SECURITY] `WhatsAppFactory.java`: replaced hand-written logging interceptor and helpers (`headerAsString`, `requestAsString`, `responseAsString`) with `HttpLoggingInterceptor` at `Level.BODY`. Added `redactHeader` calls for `Authorization`, `Cookie`, `Set-Cookie`, `X-Auth-Token`, `X-Api-Key`, `Api-Key`, `Apikey`, `Token` — OkHttp replaces matched header values with `██`; header names remain visible. Logging interceptor is added AFTER the auth/host interceptor so it logs the final request (with the Authorization header present). Package-private `buildLoggingInterceptor(Logger)` factory method extracted for testability.
+- [SECURITY] `ZoomSMSFactory.java`: same replacement as above. The URL-rewriting interceptor still appends `token` and `email` params to the outbound URL; the logging interceptor (added after) sees those params in the URL, and `MaskingHttpLogger` replaces their values with `[REDACTED]` before writing to SLF4J. The actual HTTP request to ZoomConnect carries the original credentials.
+- [NEW] `izinga-messaging/.../logging/MaskingHttpLogger.java`: shared `HttpLoggingInterceptor.Logger` implementation used by both factories. Each log line is forwarded to SLF4J INFO after: (1) query-param redaction — values of `token`, `access_token`, `api_key`, `apikey`, `key`, `secret`, `password`, `email` replaced with `[REDACTED]`; (2) phone-number masking — runs of 9+ consecutive digits (optional leading `+`) replaced with `...` + last 4 digits. The logger is named after the calling factory class so existing log-filter configuration continues to work.
+
+### Tests added
+
+- `MaskingHttpLoggerTest.java` (17 tests): query-param redaction for all 8 sensitive param names and mixed-case; phone masking for `+27`-prefixed, `0`-prefixed, and 9-digit bare numbers; phone masking in a JSON body; no-op cases (short run, no digits, null); wamid guard; wa_id masked but wamid untouched; `log()` delegation to SLF4J at INFO.
+- `WhatsAppFactoryInterceptorTest.java` (2 tests, MockWebServer + ListAppender): (a) bearer token does not appear in any log event while MockWebServer confirms the outgoing request carries the full Authorization header; (b) wamid untouched and wa_id masked in logged response body.
+- `ZoomSMSFactoryInterceptorTest.java` (2 tests, MockWebServer + ListAppender): (a) token and email values do not appear in any log event while MockWebServer confirms the outgoing request URL carries the original query params; (b) phone in request body masked in logs but sent unchanged to server.
+- `izinga-messaging/pom.xml`: added `com.squareup.okhttp3:mockwebserver:4.12.0` (test scope).
+
+### Breaking changes
+
+None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. Log content is structurally the same as before (method, URL, headers, body) except that credential values and phone numbers are now masked.
+
+---
+
 ## [1.23.1] — 2026-12-11
 
 **Status:** Hotfix branch `hotfix/fnb-payout-csv` cut from `master` @ `1.23.0` tag on 2026-12-11.
