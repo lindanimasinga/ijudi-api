@@ -7,6 +7,7 @@ import io.curiousoft.izinga.commons.model.ShippingData
 import io.curiousoft.izinga.commons.repo.StoreRepository
 import io.curiousoft.izinga.commons.repo.UserProfileRepo
 import io.curiousoft.izinga.recon.ReconService
+import io.curiousoft.izinga.recon.payout.AmbassadorPayout
 import io.curiousoft.izinga.recon.payout.MessengerPayout
 import io.curiousoft.izinga.recon.payout.PayoutBundle
 import io.curiousoft.izinga.recon.payout.PayoutStage
@@ -237,5 +238,57 @@ class DailyPayoutEmailNotificationServiceTest {
 
         verify(exactly = 1) { reconService.updateBundle(shopBundle) }
         verify(exactly = 1) { reconService.updateBundle(messengerBundle) }
+    }
+
+    // -----------------------------------------------------------------------
+    // NOTE-02 (code-review note 2026-12-13): ambassador payout processing
+    //
+    // Decision 2026-07-07: notifyDailyPayouts saves ALL PENDING ambassador payouts
+    // regardless of the ambassador's approval status. The processAmbassadorPayouts()
+    // method never inspects the ambassador profile — it saves each payout directly
+    // from the ambassadorPayoutRepository without calling userProfileRepo.findById().
+    // -----------------------------------------------------------------------
+
+    private fun ambassadorPayout(): AmbassadorPayout = AmbassadorPayout(
+        toId = "amb-${System.nanoTime()}",
+        toName = "Test Ambassador",
+        toBankName = "FNB",
+        toType = BankAccType.EWALLET,
+        toAccountNumber = "0812345678",
+        toBranchCode = "250655",
+        fromReference = "REF",
+        toReference = "TOREF",
+        emailNotify = null,
+        emailAddress = null,
+        emailSubject = null,
+        commissionAmount = java.math.BigDecimal("50.00"),
+        triggerDriverId = "driver-test",
+        payoutStage = PayoutStage.PENDING
+    )
+
+    @Test
+    fun `notifyDailyPayouts saves all PENDING ambassador payouts regardless of approval status and never calls userProfileRepo findById`() {
+        // NOTE-02: decision 2026-07-07 — no profileApproved check on ambassador payouts.
+        // The service saves every PENDING payout directly and never touches userProfileRepo.
+        val amb1 = ambassadorPayout()
+        val amb2 = ambassadorPayout()
+        // Override the BeforeEach stub with two pending payouts
+        every { ambassadorPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns listOf(amb1, amb2)
+        every { ambassadorPayoutRepository.save(amb1) } returns amb1
+        every { ambassadorPayoutRepository.save(amb2) } returns amb2
+
+        val shopBundle = bundle()
+        val messengerBundle = bundle()
+        every { reconService.getCurrentPayoutBundleForShops() } returns shopBundle
+        every { reconService.getCurrentPayoutBundleForMessenger() } returns messengerBundle
+
+        svc().notifyDailyPayouts()
+
+        // Both ambassador payouts must be saved — no approval-status gate
+        verify(exactly = 1) { ambassadorPayoutRepository.save(amb1) }
+        verify(exactly = 1) { ambassadorPayoutRepository.save(amb2) }
+
+        // userProfileRepo.findById must NEVER be called — decision 2026-07-07
+        verify(exactly = 0) { userProfileRepo.findById(any()) }
     }
 }

@@ -14,24 +14,26 @@
 - **[REQ-03] `izinga-recon` `DailyPayoutEmailNotificationService.kt`**: `sendPayoutEmail` now skips payouts with null/blank email at DEBUG level (without setting `emailSent = false` — the payout remains eligible for disbursement). Each individual send is wrapped in try/catch so a MailerSend failure on one payout does not abort the loop. `emailSent` is set to `true` only on actual send success. `updateBundle` is always called for both bundles.
 - **[REQ-04] `izinga-ordermanager` `EmailNotificationService.java`**: `notifyAdminNewOrder` and `notifyAdminOrderNotPaid` now filter ADMIN profiles to those with a non-blank email (`StringUtils.hasText`) and return early when the filtered list is empty, preventing null-recipient MailerSend calls.
 - **[REQ-05] `izinga-payfast` `PayFastCheckoutService.kt`**: `resolveOwnerEmail` now returns null when the owner profile has no email (never falls back to the owner UUID). `buildPayFastParams` omits `email_address` from the PayFast form when the resolved email is null/blank; the MD5 signature is then computed over the present parameters only, which is correct per PayFast's Scheme 1 checkout signature specification.
-- **[REQ-06] `izinga-usermanagement` `UserProfileService.kt`**: `validateBankForProfile` now validates `accountId` for EWALLET type as a valid SA mobile number. Accepts: `0XXXXXXXXX`, `+27XXXXXXXXX`, `27XXXXXXXXX`. Normalises to `0XXXXXXXXX`. Requires 06/07/08 mobile prefix. Rejects blank or null `accountId` with HTTP 400 `"eWallet number must be a valid South African mobile number"`. Spaces and dashes are stripped before validation. Prior behaviour (accepting null accountId for EWALLET) is intentionally changed.
+- **[REQ-06] `izinga-usermanagement` `UserProfileService.kt`**: `validateBankForProfile` now validates `accountId` for EWALLET type using Option A rules (CEO decision 2026-12-13). Three rules applied in order: (1) blank/null/whitespace/`"- - -"` → ACCEPT, leave as sent, no normalisation; (2) unchanged from persisted (digit comparison) → ACCEPT without format validation — covers manager-approval path, T&C-acceptance PATCH, re-sends of existing value, and existing Mongo profiles with any accountId; (3) non-blank and new/changed → validate as SA mobile (`0XXXXXXXXX`, `+27XXXXXXXXX`, `27XXXXXXXXX`), normalise to `0XXXXXXXXX`, reject with HTTP 400 if invalid. The inner `update(profileId, profile)` overload is reworked to two-phase: fast-fail non-bank field checks first (no DB query), then load persisted once, then bank validation with persisted accountId for the unchanged-check. NOTE-01: Flutter `profile-view.dart` re-sends the `"- - -"` placeholder (deserialized from null by `profile.g.dart:12`); this is now accepted under Rule 1; follow-up tracked to have Flutter persist and re-send the actual stored value.
 
-### Breaking changes (EWALLET clients — RELEASE GATE applies)
+### EWALLET clients — Option A (no hard release gate)
 
-**REQ-06 must NOT be deployed until `izinga-onboarding` v1.32.0 is live** (which sends `accountId = mobileNumber` for EWALLET updates).
+**CEO decision 2026-12-13:** blank and null EWALLET accountIds are accepted by the backend. The original gate (waiting for furniture-delivery-app + Flutter patch) is removed. Safe to deploy immediately.
+Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1) — these drivers do not appear in disbursement runs until a valid accountId is supplied.
 
-| Client | Breaking? | Remediation required |
-|---|---|---|
-| izinga-onboarding user-update.component.ts (v1.31.x) | NO — sends valid mobile | None |
-| izinga-onboarding user-management.component.ts (v1.31.x) | NO | None |
-| izinga-onboarding pending-approvals.component.ts (v1.31.x) | NO | None |
-| furniture-delivery-app user-profile.component.ts | **YES** — sends `""` for EWALLET | FE must collect and send driver's mobile number as accountId |
-| ijudi Flutter register-view-model.dart | **YES** — sends `null` for EWALLET | Flutter register flow must prompt for payout mobile number and populate bank.accountId |
+| Client | Sends blank/null accountId? | Breaking under Option A? | Follow-up |
+|---|---|---|---|
+| izinga-onboarding user-update.component.ts (v1.31.x) | No — sends valid mobile | No | None |
+| izinga-onboarding user-management.component.ts (v1.31.x) | No | No | None |
+| izinga-onboarding pending-approvals.component.ts (v1.31.x) | No | No | None |
+| furniture-delivery-app user-profile.component.ts | YES — sends `""` | Not breaking under Option A | FE should collect payout mobile; not required before deploy |
+| ijudi Flutter register-view-model.dart | YES — sends `null` | Not breaking under Option A | Flutter register should prompt for payout mobile; not required before deploy |
+| ijudi Flutter profile-view.dart | YES — sends `"- - -"` placeholder | Not breaking under Option A | Flutter profile view should re-send actual stored value; not required before deploy. NOTE-01. |
 
 ### Tests added
 
-- `UserProfileValidationTest.kt` (11 new test methods): update blank email → null (AC-01); create blank/null/valid email (AC-02/03); update valid email stored unchanged; EWALLET +27/27 prefix normalisation (AC-16/17); EWALLET 10-digit accepted (AC-15); EWALLET landline rejected (AC-18); EWALLET blank/null accountId rejected (AC-19); spaces stripped before validation; create-path +27 normalisation; create-path blank accountId rejected.
-- `DailyPayoutEmailNotificationServiceTest.kt` (7 new test methods, MockK): null email skip; blank email skip; successful send → emailSent=true; MailerSend failure → emailSent=false, no crash; first failure does not block second payout; already-sent payouts skipped; updateBundle fires for both bundles even when empty.
+- `UserProfileValidationTest.kt` (21 new test methods — 11 original + 10 Option A additions): update blank email → null (AC-01); create blank/null/valid email (AC-02/03); update valid email stored unchanged; EWALLET +27/27 prefix normalisation (AC-16/17); EWALLET 10-digit accepted (AC-15); EWALLET landline rejected (AC-18); Option A Rule 1: blank/null/whitespace/"- - -" accountId accepted on create and update (AC-19 revised); Option A Rule 2: unchanged invalid accountId accepted on update (AC-19b); manager-approval path accepted (AC-19b variant); Option A Rule 3: new valid value normalised; new invalid value rejected; changed valid to another valid normalised.
+- `DailyPayoutEmailNotificationServiceTest.kt` (8 new test methods — 7 original + 1 NOTE-02): null email skip; blank email skip; successful send → emailSent=true; MailerSend failure → emailSent=false, no crash; first failure does not block second payout; already-sent payouts skipped; updateBundle fires for both bundles even when empty; NOTE-02: all PENDING ambassador payouts saved regardless of approval status, userProfileRepo.findById never called.
 - `EmailNotificationServiceTest.java` (5 new test methods, JUnit 5 + Mockito): all admins blank → early return; all admins null → early return; notifyAdminOrderNotPaid blank → early return; no admins → no NPE; mixed null/valid → valid email(s) processed.
 - `StoreServiceEmailNormalizationTest.java` (6 new test methods, JUnit 5 + Mockito): create blank → null; create null → null (no NPE); create valid → unchanged; update blank → null; update null → null; update valid → unchanged.
 - `PayFastCheckoutServiceTest.kt` (4 new test methods, MockK): null email → email_address absent; blank email → email_address absent; profile not found → email_address absent (no UUID fallback); valid email → email_address present; signature valid in all cases.
@@ -39,8 +41,9 @@
 ### Open items
 
 - **PayFast sandbox check — Lindani**: REQ-05 email-address omission is proven correct by unit tests against PayFast's documented Scheme 1 signature algorithm. A live sandbox test with PayFast credentials (not available to the agent) is required before v1.24.0 is released to production. The sandbox environment and credentials are held by Lindani Masinga.
-- **furniture-delivery-app EWALLET fix**: see Breaking changes table above.
-- **ijudi Flutter EWALLET fix**: see Breaking changes table above.
+- **furniture-delivery-app EWALLET follow-up** (non-blocking): FE should collect the driver's payout mobile number and populate `bank.accountId` explicitly. Not required before deploy under Option A.
+- **ijudi Flutter EWALLET follow-up** (non-blocking): registration flow should prompt for payout mobile number; `profile-view.dart` should persist and re-send the actual stored value instead of the `"- - -"` placeholder. Not required before deploy under Option A. See NOTE-01.
+- **izinga-onboarding v1.32.0 ship-first** (advisory): recommended to deploy before v1.24.0 as a co-ordinated rollout, but no longer a hard gate under Option A.
 
 ---
 

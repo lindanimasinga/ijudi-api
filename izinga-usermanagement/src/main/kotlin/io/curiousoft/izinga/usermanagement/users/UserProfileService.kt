@@ -294,8 +294,23 @@ class UserProfileService(
 
     @Throws(Exception::class)
     override fun update(profileId: String, profile: UserProfile): UserProfile {
+        // Phase 1: fast-fail validation of non-bank fields — fires before any DB query.
+        // This preserves the existing short-circuit behaviour: a blank name or address still
+        // rejects with 400 without touching the database.
         validateUserProfileForUpdate(profile)
+
+        // Load persisted once — used for both:
+        //   (a) EWALLET accountId unchanged-check in validateBankForProfile (Option A, CEO 2026-12-13)
+        //   (b) RP-011 referral attribution and ICA acceptance log (wasIcaAccepted check below)
+        // This avoids a second query inside validateBankForProfile while making persisted
+        // available to bank validation. The outer update(profileId, profile, callerId, authorities)
+        // already holds its own persisted load (~line 179); the two loads are independent and
+        // intentional — the outer load covers security checks, this one covers domain logic.
         val persisted = userProfileRepo.findById(profileId).orElse(null)
+
+        // Phase 2: bank validation with persisted context (Option A — blank/unchanged accepted)
+        profile.bank?.let { validateBankForProfile(it, persisted?.bank?.accountId) }
+
         val wasIcaAccepted = persisted?.icaAccepted == true
 
         // RP-011: resolve referral code on update — first-touch only (never re-attribute)
@@ -397,13 +412,17 @@ class UserProfileService(
     }
 
     /**
-     * Validates a UserProfile update request submitted via PATCH /user/{id}.
+     * Validates non-bank fields on a UserProfile update request submitted via PATCH /user/{id}.
      *
      * Rejects any field that is explicitly sent as a non-null blank string — e.g. name: "" — which
      * the broken constructor-parameter @NotBlank annotations would silently allow through.
      * Null values are permitted: they indicate "field not being changed in this request" semantics.
      *
-     * @throws ResponseStatusException HTTP 400 if any explicitly-provided field is blank.
+     * Bank validation is intentionally NOT performed here; it is called separately from
+     * update(profileId, profile) with the persisted bank accountId so that the EWALLET
+     * unchanged-check (Option A, CEO decision 2026-12-13) has access to the stored value.
+     *
+     * @throws ResponseStatusException HTTP 400 if any explicitly-provided non-bank field is blank.
      */
     private fun validateUserProfileForUpdate(profile: UserProfile) {
         if (profile.name != null && profile.name!!.isBlank()) {
@@ -427,7 +446,7 @@ class UserProfileService(
         if (profile.imageUrl != null && profile.imageUrl!!.isBlank()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "imageUrl is required")
         }
-        profile.bank?.let { validateBankForProfile(it) }
+        // Bank validation is called separately in update(profileId, profile) with persisted context.
     }
 
     /**
@@ -438,9 +457,33 @@ class UserProfileService(
      * EWALLET accounts are identified by phone number only — accountId, name, and branchCode
      * are not applicable and are therefore not required when bank.type == BankAccType.EWALLET.
      *
+     * ONB-EWALLET-01b REQ-06 — CEO decision 2026-12-13: Option A for EWALLET accountId.
+     * See three rules below.
+     *
+     * EWALLET writers audit (2026-12-13 — updated per CEO Option A, 2026-12-13):
+     *   - izinga-onboarding user-update.component.ts (v1.31.x): sets accountId = mobileNumber.
+     *     Sends a valid SA mobile. PASS. No breaking change.
+     *   - izinga-onboarding user-management.component.ts (v1.31.x): sets accountId = mobileNumber.
+     *     Sends a valid SA mobile. PASS. No breaking change.
+     *   - izinga-onboarding pending-approvals.component.ts (v1.31.x): sets accountId = mobileNumber.
+     *     Sends a valid SA mobile. PASS. No breaking change.
+     *   - furniture-delivery-app user-profile.component.ts: sets accountId = "" for EWALLET.
+     *     Sends BLANK accountId. NOT BREAKING under Option A (blank → accepted).
+     *     Follow-up: FE should collect the driver's payout mobile number explicitly.
+     *   - ijudi Flutter lib/viewmodel/register-view-model.dart: creates Bank(accountId = null).
+     *     Sends null accountId. NOT BREAKING under Option A (null → accepted).
+     *   - ijudi Flutter lib/ui/profile/view/profile-view.dart: re-sends the "- - -" placeholder
+     *     (profile.g.dart:12 deserialises null to "- - -"). Sends "- - -" accountId.
+     *     NOT BREAKING under Option A (digits-only of "- - -" is "" → accepted).
+     *     Follow-up: Flutter profile view should collect and persist a valid payout mobile number.
+     * NOTE-01: Flutter "- - -" path documented per code-review note 2026-12-13.
+     *
+     * @param bank              bank details from the incoming request.
+     * @param persistedAccountId accountId already stored for this profile's bank (null for create).
+     *                           Used for the EWALLET unchanged-check (Rule 2).
      * @throws ResponseStatusException HTTP 400 if any required bank field is missing or invalid.
      */
-    private fun validateBankForProfile(bank: Bank) {
+    private fun validateBankForProfile(bank: Bank, persistedAccountId: String? = null) {
         if (bank.type == null) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Bank account type is required")
         }
@@ -451,36 +494,38 @@ class UserProfileService(
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Bank phone is required")
         }
         if (bank.type == BankAccType.EWALLET) {
-            // ONB-EWALLET-01b REQ-06: EWALLET accountId must be a valid SA mobile number.
-            // Strip spaces and dashes, then accept: 0XXXXXXXXX, +27XXXXXXXXX, 27XXXXXXXXX.
-            // Normalise to 0XXXXXXXXX and store back. The number after normalisation must
-            // start with 06, 07, or 08 (SA mobile prefixes).
+            // CEO decision 2026-12-13: Option A — three rules for EWALLET accountId.
             //
-            // EWALLET writers audit (2026-12-13):
-            //   - izinga-onboarding user-update.component.ts (v1.31.x): sets accountId = mobileNumber.
-            //     Sends a valid SA mobile. Will PASS after this change. No breaking change.
-            //   - izinga-onboarding user-management.component.ts (v1.31.x): sets accountId = mobileNumber.
-            //     Sends a valid SA mobile. Will PASS. No breaking change.
-            //   - izinga-onboarding pending-approvals.component.ts (v1.31.x): sets accountId = mobileNumber.
-            //     Sends a valid SA mobile. Will PASS. No breaking change.
-            //   - furniture-delivery-app user-profile.component.ts: sets accountId = "" for EWALLET.
-            //     Sends BLANK accountId. Will FAIL with 400 after this change. BREAKING CHANGE.
-            //     Remediation: furniture-delivery-app must collect the driver's cellphone payout
-            //     number explicitly and send it as accountId (do not auto-fill with empty string).
-            //   - ijudi Flutter lib/viewmodel/register-view-model.dart: creates Bank with accountId = null.
-            //     Sends null accountId. Will FAIL with 400. BREAKING CHANGE.
-            //     Remediation: Flutter app registration flow must prompt the driver to enter their
-            //     cellphone payout number and populate bank.accountId before submitting.
-            // RELEASE GATE: REQ-06 must NOT be deployed until izinga-onboarding v1.32.0 is live.
-            val rawId = bank.accountId?.replace(" ", "")?.replace("-", "") ?: ""
-            if (rawId.isBlank()) {
-                throw ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "eWallet number must be a valid South African mobile number")
+            // Rule 1: compute digits-only of incoming accountId (strip everything that is not 0–9).
+            // null, "" (furniture-delivery-app), whitespace, and "- - -" (Flutter profile-view.dart
+            // placeholder, deserialised from null by profile.g.dart:12) all produce an empty
+            // digits string → ACCEPT; leave accountId as sent; no normalisation.
+            val rawDigits = bank.accountId?.replace(Regex("[^0-9]"), "") ?: ""
+            if (rawDigits.isEmpty()) {
+                // blank / null / whitespace / "- - -" → accept without validation
+                // Note: blank EWALLET accounts are still excluded from the FNB payout CSV
+                // (payout-csv logic since v1.23.1). Follow-up: clients should collect a valid
+                // payout mobile number.
+                return
             }
+
+            // Rule 2: unchanged from persisted → ACCEPT (never re-validate stored data on update).
+            // Covers: manager-approval path (bank copied from persisted in outer update()),
+            // T&C-acceptance full-profile PATCH, any path that re-sends the existing accountId.
+            // Comparison uses digits-only on both sides to be robust against formatting differences.
+            val persistedDigits = persistedAccountId?.replace(Regex("[^0-9]"), "") ?: ""
+            if (persistedDigits.isNotEmpty() && rawDigits == persistedDigits) {
+                return  // unchanged — accept without format validation
+            }
+
+            // Rule 3: non-blank and new/changed → validate as SA mobile number and normalise.
+            // Accepted input formats (after digit extraction):
+            //   27XXXXXXXXX (11 digits) — covers both "+27XXXXXXXXX" and "27XXXXXXXXX" inputs
+            //   0XXXXXXXXX  (10 digits) — standard SA local format
+            // After normalisation the first two digits of the 10-digit form must be 06, 07, or 08.
             val normalised = when {
-                rawId.startsWith("+27") && rawId.length == 12 -> "0${rawId.substring(3)}"
-                rawId.startsWith("27") && rawId.length == 11  -> "0${rawId.substring(2)}"
-                rawId.startsWith("0") && rawId.length == 10   -> rawId
+                rawDigits.length == 11 && rawDigits.startsWith("27") -> "0${rawDigits.substring(2)}"
+                rawDigits.length == 10 && rawDigits.startsWith("0")   -> rawDigits
                 else -> throw ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "eWallet number must be a valid South African mobile number")
             }

@@ -76,16 +76,59 @@
 - The PayFast signature must remain valid after this change — the signature is computed over the parameters that are present; removing `email_address` from the parameter map before signing is the correct approach. A unit test must verify that the generated signature matches the expected PayFast signing specification when `email_address` is absent.
 - Note: the frontend subscription checkout email gate (`subscription-checkout.component.ts` ~line 60) is intentionally kept — this backend change handles non-subscription checkouts only.
 
-**REQ-06 — validateBankForProfile: enforce SA mobile number for EWALLET accountId (B-06)**
+**REQ-06 — validateBankForProfile: Option A EWALLET accountId guard (B-06)**
 
-`UserProfileService.kt` `validateBankForProfile` (~lines 435–458):
-- When `bank.type == EWALLET`, the `accountId` field must be validated as a valid South African mobile number before the profile is saved.
-- Accepted input formats: `0XXXXXXXXX` (10-digit local), `+27XXXXXXXXX` (E.164 with plus), `27XXXXXXXXX` (E.164 without plus). Strip spaces and dashes before validation.
-- After stripping, the normalised 10-digit number must start with `06`, `07`, or `08`.
-- If validation passes, normalise to `0XXXXXXXXX` and store the normalised value in `bank.accountId`.
-- If validation fails (wrong format, wrong prefix, blank), return HTTP 400 with error message: `"eWallet number must be a valid South African mobile number"`.
-- **Pre-implementation audit gate (developer must complete before writing code):** Grep all repos (`ijudi-api`, `izinga-onboarding`, `ijudi` Flutter, all MCP tooling) for every code path that writes a `bank.type = EWALLET` record. Confirm whether any such path posts a blank `accountId`. For any path found: do NOT default-fill from `mobileNumber` server-side — CEO decision prohibits this. The backend must reject the request with HTTP 400. The developer must list every affected client in a code comment and in the CHANGELOG entry, with the client name and the recommended remediation for that client's team.
-- **Release-order gate:** REQ-06 must NOT be deployed to production until `izinga-onboarding` v1.32.0 is live. The admin user-management create path in onboarding v1.31.x silently pre-populates the login mobile number as the EWALLET `accountId`; v1.32.0 replaces this with explicit entry. Deploying REQ-06 before v1.32.0 will cause HTTP 400 errors on every admin-created EWALLET driver profile.
+**CEO decision 2026-12-13: Option A** — replaces the original strict-validation approach.
+Motivation: live clients (furniture-delivery-app, Flutter) send blank or null accountId for EWALLET.
+Strict rejection would have broken new registrations from those apps and locked existing users out of T&C
+acceptance, admin/manager approval, and referral enrolment. Option A accepts blank and unchanged values,
+so both apps and all existing Mongo profiles are safe without any client patching first.
+
+`UserProfileService.kt` `validateBankForProfile`:
+- For `bank.type == EWALLET`, apply three rules in order:
+
+  **Rule 1 — blank incoming → ACCEPT:**
+  Compute digits-only of `accountId` (strip everything that is not 0–9).
+  If digits-only is empty (null, `""`, whitespace, `"- - -"` Flutter placeholder, etc.) → ACCEPT;
+  do NOT reject; leave `accountId` as sent; no normalisation; no fill from `mobileNumber`.
+
+  **Rule 2 — unchanged from persisted → ACCEPT:**
+  Compare digits-only of incoming against digits-only of the persisted `accountId`.
+  If the stored digits are non-empty and both sides match → ACCEPT without format validation.
+  This covers: manager-approval path (outer `update()` copies `persisted.bank` into `profile.bank`
+  before calling inner `update()`), T&C-style full-profile PATCH, and any path that re-sends the
+  value already on file. It also ensures pre-existing invalid data never blocks unrelated updates.
+
+  **Rule 3 — non-blank and new/changed → validate and normalise:**
+  Accept: `0XXXXXXXXX` (10 digits), `+27XXXXXXXXX` or `27XXXXXXXXX` (11 digits after digit-extract).
+  After normalisation to `0XXXXXXXXX` the first two digits must be `06`, `07`, or `08`.
+  If validation passes, store normalised `0XXXXXXXXX` in `bank.accountId`.
+  If validation fails → HTTP 400 `"eWallet number must be a valid South African mobile number"`.
+
+- Apply on create (no persisted bank → `persistedAccountId = null`) and on update (pass persisted
+  bank accountId so the unchanged-check has the stored value available).
+- For update: load persisted BEFORE calling bank validation; the inner `update(profileId, profile)`
+  overload is reworked to two-phase — non-bank field checks first (fast-fail, no DB query), then
+  load persisted once, then bank validation with persisted context.
+
+**Release gate (original strict-reject gate removed under Option A):**
+Deploying this REQ-06 is safe immediately — blank and unchanged EWALLET accountIds are accepted.
+The recommended deployment order (ship `izinga-onboarding` v1.32.0 first) is kept as advisory only,
+not a hard gate. Clients that currently send blank accountId are NOT breaking under Option A.
+
+**Follow-up (non-blocking):**
+- furniture-delivery-app `user-profile.component.ts`: should collect the driver's payout mobile number
+  and populate `bank.accountId` explicitly instead of sending `""`. Not required before deploy.
+- ijudi Flutter `register-view-model.dart`: should prompt for payout mobile number and populate
+  `bank.accountId`. Not required before deploy.
+- ijudi Flutter `profile-view.dart`: re-sends the `"- - -"` placeholder (deserialized from null by
+  `profile.g.dart:12`). Should be updated to persist and re-send the actual stored value.
+  Not required before deploy. See NOTE-01 in code-review notes.
+- Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1) — they are
+  accepted by the backend but do not generate a CSV row. Follow-up: clients should collect a valid
+  payout mobile number so the driver is included in the next disbursement run.
+
+**Audit gate (completed 2026-12-13):** See EWALLET Writers Audit section below (updated for Option A).
 
 **REQ-07 — Logging: mask PII in all modified classes**
 
@@ -127,11 +170,13 @@ Each requirement must be covered by unit tests. Specific test locations:
 - **AC-12:** Given a new-order event fires and all admins have `emailAddress: null` or blank, when `EmailNotificationService` processes the event, then it returns early without calling MailerSend and without throwing any exception.
 - **AC-13:** Given a PayFast checkout is initiated for a store owner whose `emailAddress` is `null`, when `PayFastCheckoutService` builds the request, then `email_address` is absent from the PayFast payload and the generated signature is valid per the PayFast signing specification.
 - **AC-14:** Given a PayFast checkout is initiated for a store owner whose `emailAddress` is `""` (blank), when `PayFastCheckoutService` builds the request, then `email_address` is absent and the signature is valid.
-- **AC-15:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "0821234567"`, when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` and the response is HTTP 200.
-- **AC-16:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "+27821234567"`, when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` (normalised to 10-digit local format).
-- **AC-17:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "27821234567"`, when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` (normalised).
-- **AC-18:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "0121234567"` (landline prefix — leading `01` after normalisation), when `validateBankForProfile` is called, then the response is HTTP 400 with message `"eWallet number must be a valid South African mobile number"`.
-- **AC-19:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = ""` (blank), when `validateBankForProfile` is called, then the response is HTTP 400 with message `"eWallet number must be a valid South African mobile number"`.
+- **AC-15:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "0821234567"` (new non-blank value), when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` and the response is HTTP 200.
+- **AC-16:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "+27821234567"` (new non-blank value), when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` (normalised to 10-digit local format).
+- **AC-17:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "27821234567"` (new non-blank value), when `validateBankForProfile` is called, then the stored `accountId` is `"0821234567"` (normalised).
+- **AC-18:** Given a profile update sets `bank.type = EWALLET` and `bank.accountId = "0121234567"` (landline prefix — new value, not matching persisted), when `validateBankForProfile` is called, then the response is HTTP 400 with message `"eWallet number must be a valid South African mobile number"`.
+- **AC-19 (CEO Option A 2026-12-13):** Given a profile create or update sets `bank.type = EWALLET` and `bank.accountId = ""` (blank), null, whitespace, or `"- - -"` (Flutter placeholder), when `validateBankForProfile` is called, then the response is HTTP 200 and `accountId` is left as sent (no normalisation). Previously this returned HTTP 400; that behaviour is SUPERSEDED by Option A.
+- **AC-19b:** Given a profile update sets `bank.type = EWALLET` and the incoming `bank.accountId` matches the persisted `bank.accountId` (digits-only comparison), when `validateBankForProfile` is called with the persisted accountId, then the response is HTTP 200 regardless of whether the persisted value is a valid SA mobile number. This covers T&C-acceptance PATCH, manager-approval path, and any client that re-sends the existing accountId.
+- **AC-19c:** Given a profile update sets `bank.type = EWALLET`, the persisted `bank.accountId` is blank, and the incoming `bank.accountId` is a new non-blank value that is a valid SA mobile number, when `validateBankForProfile` is called, then the value is normalised to `0XXXXXXXXX` and the response is HTTP 200.
 - **AC-20:** Given a payout CSV is generated for a driver whose `emailAddress` is `null`, then the payout row is included in the CSV file, the email notification columns (H onward) are blank, and the payout stage is PROCESSING.
 - **AC-21:** Given a payout CSV is generated for a driver whose `emailAddress` is `""` (empty string), then the payout row is included, the email notification columns are blank, and the payout stage is PROCESSING.
 - **AC-22:** Given any log statement added or modified across the six service files in this brief, when inspected, then no full email address or phone number appears; masked identifiers or entity IDs are used.
@@ -189,15 +234,18 @@ Each requirement must be covered by unit tests. Specific test locations:
 
 Pre-implementation audit required by REQ-06. Every code path that saves `bank.type = EWALLET` was checked for whether it can send a blank or null `accountId` to the backend.
 
-| Client | Code Path | Posts blank/invalid accountId? | Breaking on REQ-06 deploy? | Remediation |
+**Updated for CEO decision 2026-12-13 Option A — blank/null accountId is now ACCEPTED.**
+
+| Client | Code Path | Posts blank/invalid accountId? | Breaking under Option A? | Follow-up |
 |---|---|---|---|---|
 | izinga-onboarding user-update.component.ts (v1.31.x) | `ewalletSelected()`: `bank.accountId = mobileNumber!` | No — sends valid mobile | No | None |
 | izinga-onboarding user-management.component.ts (v1.31.x) | Line 309: `bank.accountId = newUser.mobileNumber` | No — sends valid mobile | No | None |
 | izinga-onboarding pending-approvals.component.ts (v1.31.x) | Line 183: `bank.accountId = user.mobileNumber` | No — sends valid mobile | No | None |
-| furniture-delivery-app user-profile.component.ts | Lines 113/130: `accountId: paymentType === 'EWALLET' ? "" : accountNumber` | **YES — always sends `""` for EWALLET** | **BREAKING** | FE must collect driver's payout mobile number and send it as `accountId`; must not auto-fill with empty string |
-| ijudi Flutter register-view-model.dart | Line 81: `Bank(accountId: null)`, line 90: `type = EWALLET` | **YES — sends `null`** | **BREAKING** (for CUSTOMER role registration) | Flutter registration flow must prompt for payout mobile number and populate `bank.accountId` |
+| furniture-delivery-app user-profile.component.ts | Lines 113/130: `accountId: paymentType === 'EWALLET' ? "" : accountNumber` | YES — always sends `""` for EWALLET | **Not breaking under Option A** (blank → accepted) | FE should collect driver's payout mobile number; not required before deploy |
+| ijudi Flutter register-view-model.dart | Line 81: `Bank(accountId: null)`, line 90: `type = EWALLET` | YES — sends `null` | **Not breaking under Option A** (null → accepted) | Flutter registration flow should prompt for payout mobile number; not required before deploy |
+| ijudi Flutter profile-view.dart | Re-sends `"- - -"` placeholder (profile.g.dart:12 deserialises null to `"- - -"`) | YES — sends `"- - -"` | **Not breaking under Option A** (digits-only of `"- - -"` = `""` → accepted) | Flutter profile view should persist and re-send the actual stored value; not required before deploy. NOTE-01. |
 | cs-lifestyle | No EWALLET write paths found | No | No | None |
 | izinga-pay | No EWALLET write paths found | No | No | None |
 | ijudi-api internal (admin/MCP/WhatsApp flows) | No EWALLET write paths found | No | No | None |
 
-**Release gate for REQ-06:** furniture-delivery-app and ijudi Flutter must be patched AND deployed to production **before** ijudi-api v1.24.0 is promoted to production. The Release Manager must confirm both clients are live at their EWALLET-safe versions before merging `release/1.24.0` to `main`. See CHANGELOG for the full client list.
+**Release gate for REQ-06 under Option A:** No hard gate. Safe to deploy immediately. Blank and null EWALLET accountIds are accepted by the backend. The original gate (waiting for furniture-delivery-app + Flutter patch) is removed. Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1) — these drivers will not receive disbursement until a valid accountId is supplied.
