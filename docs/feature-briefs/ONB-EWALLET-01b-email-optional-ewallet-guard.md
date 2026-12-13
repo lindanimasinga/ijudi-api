@@ -182,3 +182,22 @@ Each requirement must be covered by unit tests. Specific test locations:
 **Legal & Compliance required:** No — no new category of personal data collected; email and mobile number are already covered by the existing Privacy Policy (confirmed by Head of Strategy Stage 0 for ONB-EWALLET-01). eWallet number normalisation stores the same value already collected in a cleaned format.
 
 **Definition of done:** `feature/email-optional-ewallet-guard` merged to `develop`; version bumped to `1.24.0`; `./mvnw clean test` exits green (full, unscoped); live-verify on UAT confirms all 23 ACs; EWALLET-writer audit documented in CHANGELOG; `izinga-onboarding` v1.32.0 live before REQ-06 is deployed to production. CHANGELOG entry published.
+
+---
+
+## EWALLET Writers Audit — 2026-12-13
+
+Pre-implementation audit required by REQ-06. Every code path that saves `bank.type = EWALLET` was checked for whether it can send a blank or null `accountId` to the backend.
+
+| Client | Code Path | Posts blank/invalid accountId? | Breaking on REQ-06 deploy? | Remediation |
+|---|---|---|---|---|
+| izinga-onboarding user-update.component.ts (v1.31.x) | `ewalletSelected()`: `bank.accountId = mobileNumber!` | No — sends valid mobile | No | None |
+| izinga-onboarding user-management.component.ts (v1.31.x) | Line 309: `bank.accountId = newUser.mobileNumber` | No — sends valid mobile | No | None |
+| izinga-onboarding pending-approvals.component.ts (v1.31.x) | Line 183: `bank.accountId = user.mobileNumber` | No — sends valid mobile | No | None |
+| furniture-delivery-app user-profile.component.ts | Lines 113/130: `accountId: paymentType === 'EWALLET' ? "" : accountNumber` | **YES — always sends `""` for EWALLET** | **BREAKING** | FE must collect driver's payout mobile number and send it as `accountId`; must not auto-fill with empty string |
+| ijudi Flutter register-view-model.dart | Line 81: `Bank(accountId: null)`, line 90: `type = EWALLET` | **YES — sends `null`** | **BREAKING** (for CUSTOMER role registration) | Flutter registration flow must prompt for payout mobile number and populate `bank.accountId` |
+| cs-lifestyle | No EWALLET write paths found | No | No | None |
+| izinga-pay | No EWALLET write paths found | No | No | None |
+| ijudi-api internal (admin/MCP/WhatsApp flows) | No EWALLET write paths found | No | No | None |
+
+**Release gate for REQ-06:** furniture-delivery-app and ijudi Flutter must be patched AND deployed to production **before** ijudi-api v1.24.0 is promoted to production. The Release Manager must confirm both clients are live at their EWALLET-safe versions before merging `release/1.24.0` to `main`. See CHANGELOG for the full client list.

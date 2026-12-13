@@ -1,5 +1,49 @@
 # Changelog
 
+## [1.24.0] — Unreleased
+
+**Branch:** `feature/email-optional-ewallet-guard`
+
+**Summary:** ONB-EWALLET-01b — Email Optional + eWallet Number Guard. Email address is now optional across all three profile types (user, ambassador, store): blank values are silently normalised to null instead of returning HTTP 400. EWALLET bank payouts now require a valid South African mobile number as `accountId`; the value is normalised to the `0XXXXXXXXX` form. PayFast checkout omits `email_address` when the owner has no email (instead of incorrectly passing the owner ID). Email notification paths are hardened: payout sends are per-payout isolated with try/catch, and admin notification recipients are filtered by non-blank email before MailerSend is called.
+
+### Changes
+
+- **[REQ-01] `izinga-usermanagement` `UserProfileService.kt`**: `validateUserProfileForUpdate` and `validateUserProfileForCreate` now normalise blank `emailAddress` to null instead of returning 400. Email is no longer required.
+- **[REQ-01] `izinga-usermanagement` `UserController.kt`**: `AmbassadorAdminController.createAmbassador` normalises blank `emailAddress` to null before calling `profileService.create()`.
+- **[REQ-02] `izinga-ordermanager` `StoreService.java`**: `create()` and `update()` normalise blank `emailAddress` to null before persisting.
+- **[REQ-03] `izinga-recon` `DailyPayoutEmailNotificationService.kt`**: `sendPayoutEmail` now skips payouts with null/blank email at DEBUG level (without setting `emailSent = false` — the payout remains eligible for disbursement). Each individual send is wrapped in try/catch so a MailerSend failure on one payout does not abort the loop. `emailSent` is set to `true` only on actual send success. `updateBundle` is always called for both bundles.
+- **[REQ-04] `izinga-ordermanager` `EmailNotificationService.java`**: `notifyAdminNewOrder` and `notifyAdminOrderNotPaid` now filter ADMIN profiles to those with a non-blank email (`StringUtils.hasText`) and return early when the filtered list is empty, preventing null-recipient MailerSend calls.
+- **[REQ-05] `izinga-payfast` `PayFastCheckoutService.kt`**: `resolveOwnerEmail` now returns null when the owner profile has no email (never falls back to the owner UUID). `buildPayFastParams` omits `email_address` from the PayFast form when the resolved email is null/blank; the MD5 signature is then computed over the present parameters only, which is correct per PayFast's Scheme 1 checkout signature specification.
+- **[REQ-06] `izinga-usermanagement` `UserProfileService.kt`**: `validateBankForProfile` now validates `accountId` for EWALLET type as a valid SA mobile number. Accepts: `0XXXXXXXXX`, `+27XXXXXXXXX`, `27XXXXXXXXX`. Normalises to `0XXXXXXXXX`. Requires 06/07/08 mobile prefix. Rejects blank or null `accountId` with HTTP 400 `"eWallet number must be a valid South African mobile number"`. Spaces and dashes are stripped before validation. Prior behaviour (accepting null accountId for EWALLET) is intentionally changed.
+
+### Breaking changes (EWALLET clients — RELEASE GATE applies)
+
+**REQ-06 must NOT be deployed until `izinga-onboarding` v1.32.0 is live** (which sends `accountId = mobileNumber` for EWALLET updates).
+
+| Client | Breaking? | Remediation required |
+|---|---|---|
+| izinga-onboarding user-update.component.ts (v1.31.x) | NO — sends valid mobile | None |
+| izinga-onboarding user-management.component.ts (v1.31.x) | NO | None |
+| izinga-onboarding pending-approvals.component.ts (v1.31.x) | NO | None |
+| furniture-delivery-app user-profile.component.ts | **YES** — sends `""` for EWALLET | FE must collect and send driver's mobile number as accountId |
+| ijudi Flutter register-view-model.dart | **YES** — sends `null` for EWALLET | Flutter register flow must prompt for payout mobile number and populate bank.accountId |
+
+### Tests added
+
+- `UserProfileValidationTest.kt` (11 new test methods): update blank email → null (AC-01); create blank/null/valid email (AC-02/03); update valid email stored unchanged; EWALLET +27/27 prefix normalisation (AC-16/17); EWALLET 10-digit accepted (AC-15); EWALLET landline rejected (AC-18); EWALLET blank/null accountId rejected (AC-19); spaces stripped before validation; create-path +27 normalisation; create-path blank accountId rejected.
+- `DailyPayoutEmailNotificationServiceTest.kt` (7 new test methods, MockK): null email skip; blank email skip; successful send → emailSent=true; MailerSend failure → emailSent=false, no crash; first failure does not block second payout; already-sent payouts skipped; updateBundle fires for both bundles even when empty.
+- `EmailNotificationServiceTest.java` (5 new test methods, JUnit 5 + Mockito): all admins blank → early return; all admins null → early return; notifyAdminOrderNotPaid blank → early return; no admins → no NPE; mixed null/valid → valid email(s) processed.
+- `StoreServiceEmailNormalizationTest.java` (6 new test methods, JUnit 5 + Mockito): create blank → null; create null → null (no NPE); create valid → unchanged; update blank → null; update null → null; update valid → unchanged.
+- `PayFastCheckoutServiceTest.kt` (4 new test methods, MockK): null email → email_address absent; blank email → email_address absent; profile not found → email_address absent (no UUID fallback); valid email → email_address present; signature valid in all cases.
+
+### Open items
+
+- **PayFast sandbox check — Lindani**: REQ-05 email-address omission is proven correct by unit tests against PayFast's documented Scheme 1 signature algorithm. A live sandbox test with PayFast credentials (not available to the agent) is required before v1.24.0 is released to production. The sandbox environment and credentials are held by Lindani Masinga.
+- **furniture-delivery-app EWALLET fix**: see Breaking changes table above.
+- **ijudi Flutter EWALLET fix**: see Breaking changes table above.
+
+---
+
 ## [1.23.2] — 2026-12-12
 
 **Status:** Hotfix branch `hotfix/redact-outbound-http-logs` cut from `master` @ `1.23.1` tag on 2026-12-12.
