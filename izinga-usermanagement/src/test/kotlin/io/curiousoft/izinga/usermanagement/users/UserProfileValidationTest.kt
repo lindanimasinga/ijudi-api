@@ -379,14 +379,18 @@ class UserProfileValidationTest {
         verify(userProfileRepo).save(persisted)
     }
 
+    // ONB-EWALLET-01b REQ-01 / AC-01: blank emailAddress is normalised to null, not rejected.
     @Test
-    fun `update rejects blank emailAddress`() {
+    fun `update normalises blank emailAddress to null and returns HTTP 200`() {
         val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
         incoming.emailAddress = ""
-        val ex = assertThrows(ResponseStatusException::class.java) { profileService.update("testId", incoming) }
-        assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
-        assertEquals("emailAddress is required", ex.reason)
-        verify(userProfileRepo, never()).findById("testId")
+        val persisted = persistedProfile()
+        `when`(userProfileRepo.findById("testId")).thenReturn(Optional.of(persisted))
+        `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
+        profileService.update("testId", incoming)
+        // After normalization, emailAddress must be null — no exception, no 400
+        verify(userProfileRepo).save(persisted)
+        assertEquals(null, incoming.emailAddress)
     }
 
     @Test
@@ -537,16 +541,17 @@ class UserProfileValidationTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `create accepts EWALLET bank with only phone and type set`() {
-        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET }
-        // accountId, name, branchCode all null — must not be required for EWALLET
+    fun `create accepts EWALLET bank with valid 10-digit accountId`() {
+        // ONB-EWALLET-01b REQ-06 / AC-15: valid 10-digit local accepted and stored unchanged.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "0812815707" }
         val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
         profile.bank = bank
         // fomatMobileNumber normalizes "+27812815707" → last9="812815707" → "+27812815707"
         `when`(userProfileRepo.findByMobileNumber("+27812815707")).thenReturn(null)
         `when`(userProfileRepo.save(profile)).thenReturn(profile)
-        val result = profileService.create(profile)
+        profileService.create(profile)
         verify(userProfileRepo).save(profile)
+        assertEquals("0812815707", bank.accountId)
     }
 
     @Test
@@ -594,9 +599,9 @@ class UserProfileValidationTest {
     // -----------------------------------------------------------------------
 
     @Test
-    fun `update accepts EWALLET bank with only phone and type set`() {
-        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET }
-        // accountId, name, branchCode all null — must not be required for EWALLET
+    fun `update accepts EWALLET bank with valid 10-digit accountId`() {
+        // ONB-EWALLET-01b REQ-06 / AC-15: valid 10-digit local accepted and stored unchanged.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "0812815707" }
         val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
         incoming.bank = bank
         val persisted = persistedProfile()
@@ -604,6 +609,7 @@ class UserProfileValidationTest {
         `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
         profileService.update("testId", incoming)
         verify(userProfileRepo).save(persisted)
+        assertEquals("0812815707", bank.accountId)
     }
 
     @Test
@@ -624,5 +630,161 @@ class UserProfileValidationTest {
         val ex = assertThrows(ResponseStatusException::class.java) { profileService.update("testId", incoming) }
         assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
         assertEquals("Bank account ID is required", ex.reason)
+    }
+
+    // -----------------------------------------------------------------------
+    // ONB-EWALLET-01b REQ-01: create() email normalization
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `create normalises blank emailAddress to null — AC-02`() {
+        // ONB-EWALLET-01b REQ-01 / AC-02: blank email on create → stored as null, not rejected.
+        val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        profile.emailAddress = ""
+        `when`(userProfileRepo.findByMobileNumber("+27812815707")).thenReturn(null)
+        `when`(userProfileRepo.save(profile)).thenReturn(profile)
+        profileService.create(profile)
+        verify(userProfileRepo).save(profile)
+        assertEquals(null, profile.emailAddress)
+    }
+
+    @Test
+    fun `create stores valid emailAddress unchanged — AC-03`() {
+        // ONB-EWALLET-01b REQ-01 / AC-03: valid email on create → stored as-is.
+        val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        profile.emailAddress = "john@example.com"
+        `when`(userProfileRepo.findByMobileNumber("+27812815707")).thenReturn(null)
+        `when`(userProfileRepo.save(profile)).thenReturn(profile)
+        profileService.create(profile)
+        verify(userProfileRepo).save(profile)
+        assertEquals("john@example.com", profile.emailAddress)
+    }
+
+    @Test
+    fun `create stores null emailAddress unchanged — AC-02 null variant`() {
+        // ONB-EWALLET-01b REQ-01: null email on create → remains null, not rejected.
+        val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        profile.emailAddress = null
+        `when`(userProfileRepo.findByMobileNumber("+27812815707")).thenReturn(null)
+        `when`(userProfileRepo.save(profile)).thenReturn(profile)
+        profileService.create(profile)
+        verify(userProfileRepo).save(profile)
+        assertEquals(null, profile.emailAddress)
+    }
+
+    @Test
+    fun `update stores valid emailAddress unchanged — AC-03`() {
+        // ONB-EWALLET-01b REQ-01 / AC-03: valid email on update → stored as-is.
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.emailAddress = "john@example.com"
+        val persisted = persistedProfile()
+        `when`(userProfileRepo.findById("testId")).thenReturn(Optional.of(persisted))
+        `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
+        profileService.update("testId", incoming)
+        verify(userProfileRepo).save(persisted)
+        assertEquals("john@example.com", incoming.emailAddress)
+    }
+
+    // -----------------------------------------------------------------------
+    // ONB-EWALLET-01b REQ-06: EWALLET accountId SA mobile number validation
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `update accepts EWALLET bank with plus27 prefix — normalises to 0XXXXXXXXX — AC-16`() {
+        // ONB-EWALLET-01b REQ-06 / AC-16: +27XXXXXXXXX accepted and normalised to 0XXXXXXXXX.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "+27812815707" }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val persisted = persistedProfile()
+        `when`(userProfileRepo.findById("testId")).thenReturn(Optional.of(persisted))
+        `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
+        profileService.update("testId", incoming)
+        verify(userProfileRepo).save(persisted)
+        assertEquals("0812815707", bank.accountId)
+    }
+
+    @Test
+    fun `update accepts EWALLET bank with 27 prefix — normalises to 0XXXXXXXXX — AC-17`() {
+        // ONB-EWALLET-01b REQ-06 / AC-17: 27XXXXXXXXX accepted and normalised to 0XXXXXXXXX.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "27812815707" }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val persisted = persistedProfile()
+        `when`(userProfileRepo.findById("testId")).thenReturn(Optional.of(persisted))
+        `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
+        profileService.update("testId", incoming)
+        verify(userProfileRepo).save(persisted)
+        assertEquals("0812815707", bank.accountId)
+    }
+
+    @Test
+    fun `update rejects EWALLET bank with landline prefix — AC-18`() {
+        // ONB-EWALLET-01b REQ-06 / AC-18: landline number (011XXXXXXX) rejected with 400.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "0112815707" }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val ex = assertThrows(ResponseStatusException::class.java) { profileService.update("testId", incoming) }
+        assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
+        assertEquals("eWallet number must be a valid South African mobile number", ex.reason)
+    }
+
+    @Test
+    fun `update rejects EWALLET bank with blank accountId — AC-19`() {
+        // ONB-EWALLET-01b REQ-06 / AC-19: blank accountId rejected with 400.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "" }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val ex = assertThrows(ResponseStatusException::class.java) { profileService.update("testId", incoming) }
+        assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
+        assertEquals("eWallet number must be a valid South African mobile number", ex.reason)
+    }
+
+    @Test
+    fun `update rejects EWALLET bank with null accountId — AC-19 null variant`() {
+        // ONB-EWALLET-01b REQ-06 / AC-19: null accountId rejected with 400.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = null }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val ex = assertThrows(ResponseStatusException::class.java) { profileService.update("testId", incoming) }
+        assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
+        assertEquals("eWallet number must be a valid South African mobile number", ex.reason)
+    }
+
+    @Test
+    fun `update accepts EWALLET accountId with spaces stripped — AC-15 variant`() {
+        // ONB-EWALLET-01b REQ-06: spaces in accountId are stripped before validation and normalisation.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "081 281 5707" }
+        val incoming = UserProfile("John", UserProfile.SignUpReason.BUY, "Cape Town", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        incoming.bank = bank
+        val persisted = persistedProfile()
+        `when`(userProfileRepo.findById("testId")).thenReturn(Optional.of(persisted))
+        `when`(userProfileRepo.save(persisted)).thenReturn(persisted)
+        profileService.update("testId", incoming)
+        verify(userProfileRepo).save(persisted)
+        assertEquals("0812815707", bank.accountId)
+    }
+
+    @Test
+    fun `create rejects EWALLET bank with blank accountId — AC-19 create variant`() {
+        // ONB-EWALLET-01b REQ-06 / AC-19: blank accountId on create rejected with 400.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "" }
+        val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        profile.bank = bank
+        val ex = assertThrows(ResponseStatusException::class.java) { profileService.create(profile) }
+        assertEquals(HttpStatus.BAD_REQUEST, ex.statusCode)
+        assertEquals("eWallet number must be a valid South African mobile number", ex.reason)
+    }
+
+    @Test
+    fun `create accepts EWALLET bank with plus27 prefix — normalises to 0XXXXXXXXX — AC-16 create variant`() {
+        // ONB-EWALLET-01b REQ-06 / AC-16: +27XXXXXXXXX on create normalised to 0XXXXXXXXX.
+        val bank = Bank().apply { phone = "0812815707"; type = BankAccType.EWALLET; accountId = "+27812815707" }
+        val profile = UserProfile("John", UserProfile.SignUpReason.BUY, "address", "https://img", "+27812815707", ProfileRoles.CUSTOMER)
+        profile.bank = bank
+        `when`(userProfileRepo.findByMobileNumber("+27812815707")).thenReturn(null)
+        `when`(userProfileRepo.save(profile)).thenReturn(profile)
+        profileService.create(profile)
+        verify(userProfileRepo).save(profile)
+        assertEquals("0812815707", bank.accountId)
     }
 }

@@ -46,7 +46,15 @@ public class EmailNotificationService {
     @Async
     public void notifyAdminNewOrder(Order order) {
         try {
-            List<String> admins = userProfileService.findByRole(ProfileRoles.ADMIN).stream().map(UserProfile::getEmailAddress).toList();
+            // ONB-EWALLET-01b REQ-04: filter admins to those with a valid non-blank email address.
+            List<String> admins = userProfileService.findByRole(ProfileRoles.ADMIN).stream()
+                    .map(UserProfile::getEmailAddress)
+                    .filter(org.springframework.util.StringUtils::hasText)
+                    .toList();
+            if (admins.isEmpty()) {
+                LOGGER.debug("notifyAdminNewOrder: no admins with email address — skipping MailerSend call");
+                return;
+            }
             notifyOrder(order, newOrderTemplateId, admins);
         } catch (JsonProcessingException e) {
             e.printStackTrace();
@@ -55,7 +63,15 @@ public class EmailNotificationService {
 
     public void notifyAdminOrderNotPaid(Order order) {
         try {
-            List<String> admins = userProfileService.findByRole(ProfileRoles.ADMIN).stream().map(UserProfile::getEmailAddress).toList();
+            // ONB-EWALLET-01b REQ-04: filter admins to those with a valid non-blank email address.
+            List<String> admins = userProfileService.findByRole(ProfileRoles.ADMIN).stream()
+                    .map(UserProfile::getEmailAddress)
+                    .filter(org.springframework.util.StringUtils::hasText)
+                    .toList();
+            if (admins.isEmpty()) {
+                LOGGER.debug("notifyAdminOrderNotPaid: no admins with email address — skipping MailerSend call");
+                return;
+            }
             notifyOrder(order, notPaidTemplateId, admins);
         } catch (JsonProcessingException e) {
             e.printStackTrace();

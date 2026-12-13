@@ -389,6 +389,10 @@ class UserProfileService(
         if (profile.imageUrl.isNullOrBlank()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "imageUrl is required")
         }
+        // ONB-EWALLET-01b REQ-01: blank emailAddress is normalised to null — not an error.
+        if (profile.emailAddress != null && profile.emailAddress!!.isBlank()) {
+            profile.emailAddress = null
+        }
         profile.bank?.let { validateBankForProfile(it) }
     }
 
@@ -408,8 +412,11 @@ class UserProfileService(
         if (profile.surname != null && profile.surname!!.isBlank()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "surname is required")
         }
+        // ONB-EWALLET-01b REQ-01: blank emailAddress is normalised to null — not an error.
+        // Email is optional (izinga-onboarding v1.32.0+). BeanUtils.copyProperties will clear
+        // the stored email when null is copied — this is intentional per CEO decision OQ-EMAIL-01.
         if (profile.emailAddress != null && profile.emailAddress!!.isBlank()) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "emailAddress is required")
+            profile.emailAddress = null
         }
         if (profile.address != null && profile.address!!.isBlank()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "address is required")
@@ -443,9 +450,48 @@ class UserProfileService(
         if (bank.phone.isNullOrBlank()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Bank phone is required")
         }
-        // EWALLET accounts use phone as the account identifier — name, branchCode, and
-        // accountId are not applicable and must not be required for this type.
-        if (bank.type != BankAccType.EWALLET) {
+        if (bank.type == BankAccType.EWALLET) {
+            // ONB-EWALLET-01b REQ-06: EWALLET accountId must be a valid SA mobile number.
+            // Strip spaces and dashes, then accept: 0XXXXXXXXX, +27XXXXXXXXX, 27XXXXXXXXX.
+            // Normalise to 0XXXXXXXXX and store back. The number after normalisation must
+            // start with 06, 07, or 08 (SA mobile prefixes).
+            //
+            // EWALLET writers audit (2026-12-13):
+            //   - izinga-onboarding user-update.component.ts (v1.31.x): sets accountId = mobileNumber.
+            //     Sends a valid SA mobile. Will PASS after this change. No breaking change.
+            //   - izinga-onboarding user-management.component.ts (v1.31.x): sets accountId = mobileNumber.
+            //     Sends a valid SA mobile. Will PASS. No breaking change.
+            //   - izinga-onboarding pending-approvals.component.ts (v1.31.x): sets accountId = mobileNumber.
+            //     Sends a valid SA mobile. Will PASS. No breaking change.
+            //   - furniture-delivery-app user-profile.component.ts: sets accountId = "" for EWALLET.
+            //     Sends BLANK accountId. Will FAIL with 400 after this change. BREAKING CHANGE.
+            //     Remediation: furniture-delivery-app must collect the driver's cellphone payout
+            //     number explicitly and send it as accountId (do not auto-fill with empty string).
+            //   - ijudi Flutter lib/viewmodel/register-view-model.dart: creates Bank with accountId = null.
+            //     Sends null accountId. Will FAIL with 400. BREAKING CHANGE.
+            //     Remediation: Flutter app registration flow must prompt the driver to enter their
+            //     cellphone payout number and populate bank.accountId before submitting.
+            // RELEASE GATE: REQ-06 must NOT be deployed until izinga-onboarding v1.32.0 is live.
+            val rawId = bank.accountId?.replace(" ", "")?.replace("-", "") ?: ""
+            if (rawId.isBlank()) {
+                throw ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "eWallet number must be a valid South African mobile number")
+            }
+            val normalised = when {
+                rawId.startsWith("+27") && rawId.length == 12 -> "0${rawId.substring(3)}"
+                rawId.startsWith("27") && rawId.length == 11  -> "0${rawId.substring(2)}"
+                rawId.startsWith("0") && rawId.length == 10   -> rawId
+                else -> throw ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "eWallet number must be a valid South African mobile number")
+            }
+            val prefix2 = normalised.substring(0, 2)
+            if (prefix2 != "06" && prefix2 != "07" && prefix2 != "08") {
+                throw ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "eWallet number must be a valid South African mobile number")
+            }
+            bank.accountId = normalised
+        } else {
+            // Non-EWALLET: accountId, name, branchCode are all required.
             if (bank.accountId.isNullOrBlank()) {
                 throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Bank account ID is required")
             }
