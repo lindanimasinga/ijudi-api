@@ -1,10 +1,12 @@
 # Changelog
 
-## [1.24.0] — Unreleased
+## [1.24.0] — 2026-12-14
 
 **Branch:** `feature/email-optional-ewallet-guard`
 
-**Summary:** ONB-EWALLET-01b — Email Optional + eWallet Number Guard. Email address is now optional across all three profile types (user, ambassador, store): blank values are silently normalised to null instead of returning HTTP 400. EWALLET bank payouts now require a valid South African mobile number as `accountId`; the value is normalised to the `0XXXXXXXXX` form. PayFast checkout omits `email_address` when the owner has no email (instead of incorrectly passing the owner ID). Email notification paths are hardened: payout sends are per-payout isolated with try/catch, and admin notification recipients are filtered by non-blank email before MailerSend is called.
+**Release gates:** Code Review PASS (re-review of 624e8e5c) · full unscoped `./mvnw clean test` BUILD SUCCESS on 624e8e5c (0 failures/errors) · QA live sign-off on local `uat` backend (REQ-01 + REQ-06, 11/11 eWallet cases) · izinga-onboarding 1.32.0 live first (2026-12-14) · **PayFast sandbox check (REQ-05) NOT run — Lindani approved release without it on 2026-12-14; watch no-email store checkouts after deploy** · Release approved by Lindani Masinga 2026-12-14.
+
+**Summary:** ONB-EWALLET-01b — Email Optional + eWallet Number Guard. Email address is now optional across all three profile types (user, ambassador, store): blank values are silently normalised to null instead of returning HTTP 400. EWALLET `accountId` is checked under Option A: a blank or unchanged value is accepted as sent, and a new or changed non-blank value must be a valid South African mobile number, which is normalised to `0XXXXXXXXX` (HTTP 400 otherwise). PayFast checkout omits `email_address` when the owner has no email (instead of incorrectly passing the owner ID). Email notification paths are hardened: payout sends are per-payout isolated with try/catch, and admin notification recipients are filtered by non-blank email before MailerSend is called.
 
 ### Changes
 
@@ -18,7 +20,7 @@
 
 ### EWALLET clients — Option A (no hard release gate)
 
-**CEO decision 2026-12-13:** blank and null EWALLET accountIds are accepted by the backend. The original gate (waiting for furniture-delivery-app + Flutter patch) is removed. Safe to deploy immediately.
+**CEO decision 2026-12-13:** blank and null EWALLET accountIds are accepted by the backend. The original gate (waiting for furniture-delivery-app + Flutter patch) is removed. No client or data-cleanup gate; deploy after izinga-onboarding 1.32.0 (done).
 Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1) — these drivers do not appear in disbursement runs until a valid accountId is supplied.
 
 | Client | Sends blank/null accountId? | Breaking under Option A? | Follow-up |
@@ -40,7 +42,7 @@ Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1
 
 ### Open items
 
-- **PayFast sandbox check — Lindani**: REQ-05 email-address omission is proven correct by unit tests against PayFast's documented Scheme 1 signature algorithm. A live sandbox test with PayFast credentials (not available to the agent) is required before v1.24.0 is released to production. The sandbox environment and credentials are held by Lindani Masinga.
+- **PayFast sandbox check — Lindani** (waived for release 2026-12-14): REQ-05 email-address omission is proven by unit tests against PayFast's documented Scheme 1 signature algorithm but has not been run against the PayFast sandbox. Monitor no-email store subscription checkouts after deploy; roll back if PayFast rejects them.
 - **furniture-delivery-app EWALLET follow-up** (non-blocking): FE should collect the driver's payout mobile number and populate `bank.accountId` explicitly. Not required before deploy under Option A.
 - **ijudi Flutter EWALLET follow-up** (non-blocking): registration flow should prompt for payout mobile number; `profile-view.dart` should persist and re-send the actual stored value instead of the `"- - -"` placeholder. Not required before deploy under Option A. See NOTE-01.
 - **izinga-onboarding v1.32.0 ship-first** (advisory): recommended to deploy before v1.24.0 as a co-ordinated rollout, but no longer a hard gate under Option A.
