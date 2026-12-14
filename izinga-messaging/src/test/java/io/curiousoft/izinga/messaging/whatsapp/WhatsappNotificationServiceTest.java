@@ -1,6 +1,7 @@
 package io.curiousoft.izinga.messaging.whatsapp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.curiousoft.izinga.commons.model.BankAccType;
 import io.curiousoft.izinga.commons.model.Order;
 import io.curiousoft.izinga.commons.model.ProfileRoles;
 import io.curiousoft.izinga.commons.model.UserProfile;
@@ -588,11 +589,11 @@ class WhatsappNotificationServiceTest {
     @Test
     void notifyDriverPayoutCompleted_blankMobile_returnsWithoutSending() {
         // Branch 1a: blank string — guard fires, early return, no outbound call
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001", BankAccType.CHEQUE));
         verify(whatsAppService, never()).sendMessage(anyString(), any());
 
         // Branch 1b: null — NPE caught inside try/catch (after blank guard check), no outbound call
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(null, "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(null, "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001", BankAccType.CHEQUE));
         verify(whatsAppService, never()).sendMessage(anyString(), any());
     }
 
@@ -600,7 +601,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_validMobile_postsTemplateWithNameAndAmount() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0821234567", "Sipho Dlamini", java.math.BigDecimal.valueOf(103.50), "payout-p1");
+        service.notifyDriverPayoutCompleted("0821234567", "Sipho Dlamini", java.math.BigDecimal.valueOf(103.50), "payout-p1", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(eq("testPhoneId"), captor.capture());
@@ -625,7 +626,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_normalizesZeroPrefixMobileNumber() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0829991234", "Driver", java.math.BigDecimal.valueOf(50.00), "payout-p2");
+        service.notifyDriverPayoutCompleted("0829991234", "Driver", java.math.BigDecimal.valueOf(50.00), "payout-p2", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -636,7 +637,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_fallbackDriverName_whenNameIsBlankOrNull() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0821234567", "", java.math.BigDecimal.valueOf(75.00), "payout-p3");
+        service.notifyDriverPayoutCompleted("0821234567", "", java.math.BigDecimal.valueOf(75.00), "payout-p3", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -649,7 +650,7 @@ class WhatsappNotificationServiceTest {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
         // Integer amount should be formatted with .00
-        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(200), "payout-p4");
+        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(200), "payout-p4", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -660,7 +661,7 @@ class WhatsappNotificationServiceTest {
     @Test
     void notifyDriverPayoutCompleted_senderThrows_doesNotRethrow() {
         when(whatsAppService.sendMessage(anyString(), any())).thenThrow(new RuntimeException("simulated network error"));
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p5"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p5", BankAccType.CHEQUE));
     }
 
     @Test
@@ -675,7 +676,7 @@ class WhatsappNotificationServiceTest {
         when(cooldownRepo.findById("payout-p6:DRIVER_PAYOUT_COMPLETED"))
                 .thenReturn(Optional.of(freshRecord));
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p6");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p6", BankAccType.CHEQUE);
 
         // Notification must NOT be sent
         verify(whatsAppService, never()).sendMessage(anyString(), any());
@@ -688,7 +689,7 @@ class WhatsappNotificationServiceTest {
                 .thenReturn(new PayoutNotificationCooldown("payout-p7:DRIVER_PAYOUT_COMPLETED", new Date()));
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p7");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p7", BankAccType.CHEQUE);
 
         verify(cooldownRepo).insert(any(PayoutNotificationCooldown.class));
         verify(whatsAppService).sendMessage(anyString(), any());
@@ -701,8 +702,8 @@ class WhatsappNotificationServiceTest {
                 .thenReturn(new PayoutNotificationCooldown("", new Date()));
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p8a");
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(75.00), "payout-p8b");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p8a", BankAccType.CHEQUE);
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(75.00), "payout-p8b", BankAccType.CHEQUE);
 
         // Both notifications sent — per-payout cooldown key means same driver gets both
         verify(whatsAppService, times(2)).sendMessage(anyString(), any());
@@ -718,7 +719,7 @@ class WhatsappNotificationServiceTest {
         when(callMock.execute()).thenReturn(Response.error(400, errorBody));
 
         assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
-                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p9"));
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p9", BankAccType.CHEQUE));
 
         // The send was still attempted and execute() was called
         verify(whatsAppService).sendMessage(anyString(), any());
@@ -989,5 +990,126 @@ class WhatsappNotificationServiceTest {
         // Should not throw and must return SENT (a null body is still a successful HTTP response)
         assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, result);
         verify(cooldownRepo, never()).deleteById(anyString());
+    }
+
+    // ─── ADR-038 / EWALLET-HELP-01: eWallet template dispatch ──────────────────
+
+    /**
+     * AC-01-01 / ADR-038: When bankAccType is EWALLET, the ewallet template is dispatched
+     * (not v2). Template name must be driver_payout_completed_ewallet, language en, BODY
+     * component only (no BUTTON component).
+     */
+    @Test
+    void notifyDriverPayoutCompleted_ewalletType_dispatchesEwalletTemplate_notV2() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(250.00), "payout-ew1", BankAccType.EWALLET);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(eq("testPhoneId"), captor.capture());
+        verify(callMock).execute();
+
+        WhatsappTemplateRequest request = captor.getValue();
+        assertEquals("+27821234567", request.getTo());
+        assertEquals("driver_payout_completed_ewallet", request.getTemplate().getName());
+        assertEquals("en", request.getTemplate().getLanguage().getCode());
+
+        // BODY only — no BUTTON component (Meta 132000 rejection if button is sent)
+        var components = request.getTemplate().getComponents();
+        assertEquals(1, components.size(), "eWallet template must have BODY component only — no BUTTON");
+        var bodyComp = components.get(0);
+        assertEquals(WhatsappTemplateRequest.ComponentType.BODY, bodyComp.getType());
+        assertEquals("Sipho", bodyComp.getParameters().get(0).getText());
+        assertEquals("250.00", bodyComp.getParameters().get(1).getText());
+
+        verify(senderResolver).resolve(Audience.DRIVER, null);
+    }
+
+    /**
+     * AC-01-02 / ADR-038: When bankAccType is CHEQUE (non-EWALLET), v2 template is dispatched
+     * and the ewallet template is not used.
+     */
+    @Test
+    void notifyDriverPayoutCompleted_nonEwalletType_dispatchesV2Template() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(180.00), "payout-ew2", BankAccType.CHEQUE);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+
+        assertEquals("driver_payout_completed_v2", captor.getValue().getTemplate().getName(),
+                "CHEQUE type must dispatch v2, not ewallet template");
+    }
+
+    /**
+     * ADR-038: SAVINGS type also dispatches v2 (non-eWallet path).
+     */
+    @Test
+    void notifyDriverPayoutCompleted_savingsType_dispatchesV2Template() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Nomsa", java.math.BigDecimal.valueOf(90.00), "payout-ew3", BankAccType.SAVINGS);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+
+        assertEquals("driver_payout_completed_v2", captor.getValue().getTemplate().getName());
+    }
+
+    /**
+     * AC-01-03 / ADR-038: When EWALLET template returns non-2xx (e.g. not yet Active in Meta),
+     * the service logs the error and falls back to sending v2. No exception propagates.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void notifyDriverPayoutCompleted_ewalletTemplateNon2xx_fallsBackToV2() throws IOException {
+        // First call (eWallet template) returns non-2xx; second call (v2 fallback) returns success.
+        Call<WhatsappTemplateResponse> ewalletCall = mock(Call.class);
+        Call<WhatsappTemplateResponse> v2Call = mock(Call.class);
+
+        var ewalletErrorBody = ResponseBody.create(MediaType.parse("application/json"),
+                "{\"error\":{\"message\":\"Template does not exist\",\"code\":132001}}");
+        when(ewalletCall.execute()).thenReturn(Response.error(400, ewalletErrorBody));
+        when(v2Call.execute()).thenReturn(Response.success(new WhatsappTemplateResponse()));
+
+        // First sendMessage call → eWallet template; second → v2 fallback
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(ewalletCall).thenReturn(v2Call);
+
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-ew4", BankAccType.EWALLET));
+
+        // Both calls must have been made: eWallet attempt + v2 fallback
+        verify(whatsAppService, times(2)).sendMessage(anyString(), any());
+        verify(ewalletCall).execute();
+        verify(v2Call).execute();
+
+        // The fallback call must have used v2 template name
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService, times(2)).sendMessage(anyString(), captor.capture());
+        var allRequests = captor.getAllValues();
+        assertEquals("driver_payout_completed_ewallet", allRequests.get(0).getTemplate().getName(),
+                "First attempt must be the eWallet template");
+        assertEquals("driver_payout_completed_v2", allRequests.get(1).getTemplate().getName(),
+                "Second attempt (fallback) must be v2");
+    }
+
+    /**
+     * ADR-038: When EWALLET template call throws IOException (ambiguous — Meta may have accepted),
+     * the service logs and returns WITHOUT falling back to v2. Only one sendMessage call is made.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void notifyDriverPayoutCompleted_ewalletTemplateIOException_noFallback() throws IOException {
+        Call<WhatsappTemplateResponse> ewalletCall = mock(Call.class);
+        when(ewalletCall.execute()).thenThrow(new IOException("connection reset"));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(ewalletCall);
+
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-ew5", BankAccType.EWALLET));
+
+        // Only one sendMessage call was made — no v2 fallback after IOException
+        verify(whatsAppService, times(1)).sendMessage(anyString(), any());
+        verify(ewalletCall).execute();
     }
 }

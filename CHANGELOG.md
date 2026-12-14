@@ -1,5 +1,43 @@
 # Changelog
 
+## [Unreleased]
+
+**Branch:** `feature/ewallet-withdraw-help`
+
+**Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated
+WhatsApp notification template (`driver_payout_completed_ewallet`) for FNB eWallet payout
+recipients so they receive eWallet-appropriate wording and a "Get My Cash" button linking to
+fnb.co.za/ewallet, instead of the generic "on its way to your bank account" message in v2.
+
+**Go-live gate:** `driver_payout_completed_ewallet` MUST be Active in Meta Business Manager before
+deploying to production. Until then the non-2xx fallback safely sends v2 for all eWallet payouts.
+
+### Changes
+
+- **`izinga-commons` `PayoutNotificationPort.kt`**: `notifyDriverPayoutCompleted` gains a required
+  fifth parameter `bankAccType: BankAccType` (ADR-038). No default value — explicit at every call
+  site.
+- **`izinga-messaging` `WhatsappNotificationService.java`**: `notifyDriverPayoutCompleted`
+  dispatches `driver_payout_completed_ewallet` (BODY-only, two TEXT params, NO BUTTON component)
+  when `bankAccType == EWALLET`. All other types dispatch `driver_payout_completed_v2` unchanged.
+  On non-2xx from the eWallet template, logs and falls back to v2. On `IOException`, logs and
+  returns without fallback (Meta may have already accepted — no duplicate guard needed).
+- **`izinga-recon` `ReconServiceImpl.kt`**: `updatePayoutStatus` call site passes
+  `bankAccType = payout.toType ?: BankAccType.CHEQUE` (null guard for legacy Mongo documents).
+- **`docs/adr/ADR-038-ewallet-payout-notification-dispatch.md`**: documents port change, dispatch
+  rule, fallback rule, IOException no-fallback rule, null-type fallback rule, and go-live gate.
+
+### Tests
+
+- **`izinga-messaging` `WhatsappNotificationServiceTest.java`**: all existing
+  `notifyDriverPayoutCompleted` calls updated with `BankAccType.CHEQUE` as 5th arg. New tests:
+  EWALLET dispatches ewallet template (BODY-only verified); CHEQUE and SAVINGS dispatch v2;
+  eWallet non-2xx falls back to v2; eWallet IOException no fallback; `BankAccType` import added.
+- **`izinga-recon` `PayoutCompletionNotificationTest.kt`**: all existing verify/every calls
+  updated with 5th param. New tests: EWALLET payout passes `BankAccType.EWALLET`; CHEQUE payout
+  passes `BankAccType.CHEQUE`; null `toType` passes `BankAccType.CHEQUE` (reflection to simulate
+  legacy Mongo document).
+
 ## [1.24.0] — 2026-12-14
 
 **Branch:** `feature/email-optional-ewallet-guard`
