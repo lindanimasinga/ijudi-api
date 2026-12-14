@@ -125,6 +125,7 @@ class PayoutCompletionNotificationTest {
         payout.payoutStage = PayoutStage.PROCESSING
 
         every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
         every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
@@ -255,7 +256,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-006") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -282,7 +283,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-007") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns existingPayout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -309,7 +310,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-008") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns existingPayout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 

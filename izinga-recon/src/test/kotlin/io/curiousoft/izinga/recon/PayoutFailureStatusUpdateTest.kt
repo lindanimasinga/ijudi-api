@@ -78,6 +78,8 @@ class PayoutFailureStatusUpdateTest {
         )
 
         every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
+        // ADR-039: no existing PENDING payout for this messenger — revert to PENDING (ADR-028 path)
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PENDING) } returns emptyList()
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -108,6 +110,8 @@ class PayoutFailureStatusUpdateTest {
         )
 
         every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
+        // ADR-039: no existing PENDING payout for this messenger — revert to PENDING (ADR-028 path)
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PENDING) } returns emptyList()
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -172,6 +176,8 @@ class PayoutFailureStatusUpdateTest {
         )
 
         every { shopPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PROCESSING) } returns listOf(payout)
+        // ADR-039: no existing PENDING payout for this shop — revert to PENDING (ADR-028 path)
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(toId, PayoutStage.PENDING) } returns emptyList()
         val savedSlot = slot<ShopPayout>()
         every { shopPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 

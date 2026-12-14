@@ -118,7 +118,33 @@ class ReconServiceImpl(
         }
 
         // ── Success path ──────────────────────────────────────────────────────
-        val payout = shopPayoutRepo.findByToIdAndPayoutStage(order.shopId, PayoutStage.PENDING) ?: ShopPayout(
+        // ADR-039 REQ-05: use findAllByToIdAndPayoutStage to avoid IncorrectResultSizeDataAccessException.
+        // If multiple PENDING payouts exist (should not happen after cleanup, but can during transition),
+        // take the newest and inline-merge the extras.
+        val existingPendingShop = shopPayoutRepo
+            .findAllByToIdAndPayoutStage(order.shopId, PayoutStage.PENDING)
+            .sortedByDescending { it.createdDate }
+
+        if (existingPendingShop.size > 1) {
+            logger.warn(
+                "[ADR-039] multiple PENDING shop payouts found for store {} — using newest {}; inline merge of extras",
+                storeId, existingPendingShop.first().id
+            )
+            val survivor = existingPendingShop.first()
+            existingPendingShop.drop(1).forEach { extra ->
+                try {
+                    mergeShopPayoutIntoSurvivor(extra, survivor)
+                    extra.payoutStage = PayoutStage.MERGED
+                    extra.mergedIntoId = survivor.id
+                    shopPayoutRepo.save(extra)
+                } catch (e: Exception) {
+                    logger.error("[ADR-039] inline merge of extra shop payout {} failed; continuing", extra.id, e)
+                }
+            }
+            shopPayoutRepo.save(survivor)
+        }
+
+        val payout = existingPendingShop.firstOrNull() ?: ShopPayout(
             toId = store.id!!,
             toName = store.name ?: "",
             toBankName = bank.name!!,
@@ -187,7 +213,33 @@ class ReconServiceImpl(
         }
 
         // ── Success path ──────────────────────────────────────────────────────
-        val payout = messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) ?: MessengerPayout(
+        // ADR-039 REQ-05: use findAllByToIdAndPayoutStage to avoid IncorrectResultSizeDataAccessException.
+        // If multiple PENDING payouts exist (should not happen after cleanup, but can during transition),
+        // take the newest and inline-merge the extras.
+        val existingPendingMessenger = messengerPayoutRepository
+            .findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING)
+            .sortedByDescending { it.createdDate }
+
+        if (existingPendingMessenger.size > 1) {
+            logger.warn(
+                "[ADR-039] multiple PENDING messenger payouts found for messenger {} — using newest {}; inline merge of extras",
+                messengerId, existingPendingMessenger.first().id
+            )
+            val survivor = existingPendingMessenger.first()
+            existingPendingMessenger.drop(1).forEach { extra ->
+                try {
+                    mergeMessengerPayoutIntoSurvivor(extra, survivor)
+                    extra.payoutStage = PayoutStage.MERGED
+                    extra.mergedIntoId = survivor.id
+                    messengerPayoutRepository.save(extra)
+                } catch (e: Exception) {
+                    logger.error("[ADR-039] inline merge of extra messenger payout {} failed; continuing", extra.id, e)
+                }
+            }
+            messengerPayoutRepository.save(survivor)
+        }
+
+        val payout = existingPendingMessenger.firstOrNull() ?: MessengerPayout(
             toId = messengerId,
             toName = messng.name ?: "",
             toBankName = bank.name!!,
@@ -363,17 +415,41 @@ class ReconServiceImpl(
                             if (result.paid) {
                                 payout.payoutStage = PayoutStage.COMPLETED
                                 payout.failureReason = null
+                                shopPayoutRepo.save(payout)
+                                completedShopOrders.addAll(payout.orders)
                             } else {
                                 payout.failureReason = result.message
-                                payout.payoutStage = PayoutStage.PENDING
-                                logger.warn(
-                                    "shop payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
-                                    payout.id, result.toId, payout.attemptCount, result.message
-                                )
-                            }
-                            shopPayoutRepo.save(payout)
-                            if (result.paid) {
-                                completedShopOrders.addAll(payout.orders)
+                                // ADR-039: check for an existing PENDING payout for this shop.
+                                // If one exists, merge the failed payout into the newest PENDING.
+                                // If none exists, revert to PENDING (ADR-028 path).
+                                try {
+                                    val existingPending = shopPayoutRepo
+                                        .findAllByToIdAndPayoutStage(result.toId, PayoutStage.PENDING)
+                                        .sortedByDescending { it.createdDate }
+                                    if (existingPending.isNotEmpty()) {
+                                        val survivor = existingPending.first()
+                                        mergeShopPayoutIntoSurvivor(payout, survivor)
+                                        payout.payoutStage = PayoutStage.MERGED
+                                        payout.mergedIntoId = survivor.id
+                                        shopPayoutRepo.save(survivor)
+                                        shopPayoutRepo.save(payout)
+                                        logger.info(
+                                            "shop payout {} for {} merged into survivor {} after failed attempt {}; reason={}",
+                                            payout.id, result.toId, survivor.id, payout.attemptCount, result.message
+                                        )
+                                    } else {
+                                        payout.payoutStage = PayoutStage.PENDING
+                                        logger.warn(
+                                            "shop payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
+                                            payout.id, result.toId, payout.attemptCount, result.message
+                                        )
+                                        shopPayoutRepo.save(payout)
+                                    }
+                                } catch (mergeEx: Exception) {
+                                    logger.error("shop: merge failed for payout {} toId={}; reverting to PENDING", payout.id, result.toId, mergeEx)
+                                    payout.payoutStage = PayoutStage.PENDING
+                                    shopPayoutRepo.save(payout)
+                                }
                             }
                         } catch (e: Exception) {
                             logger.error("shop: error updating payout {} for toId={}", payout.id, result.toId, e)
@@ -419,17 +495,41 @@ class ReconServiceImpl(
                             if (result.paid) {
                                 payout.payoutStage = PayoutStage.COMPLETED
                                 payout.failureReason = null
+                                messengerPayoutRepository.save(payout)
+                                completedMessengerPayouts.add(payout)
                             } else {
                                 payout.failureReason = result.message
-                                payout.payoutStage = PayoutStage.PENDING
-                                logger.warn(
-                                    "messenger payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
-                                    payout.id, result.toId, payout.attemptCount, result.message
-                                )
-                            }
-                            messengerPayoutRepository.save(payout)
-                            if (result.paid) {
-                                completedMessengerPayouts.add(payout)
+                                // ADR-039: check for an existing PENDING payout for this messenger.
+                                // If one exists, merge the failed payout into the newest PENDING.
+                                // If none exists, revert to PENDING (ADR-028 path).
+                                try {
+                                    val existingPending = messengerPayoutRepository
+                                        .findAllByToIdAndPayoutStage(result.toId, PayoutStage.PENDING)
+                                        .sortedByDescending { it.createdDate }
+                                    if (existingPending.isNotEmpty()) {
+                                        val survivor = existingPending.first()
+                                        mergeMessengerPayoutIntoSurvivor(payout, survivor)
+                                        payout.payoutStage = PayoutStage.MERGED
+                                        payout.mergedIntoId = survivor.id
+                                        messengerPayoutRepository.save(survivor)
+                                        messengerPayoutRepository.save(payout)
+                                        logger.info(
+                                            "messenger payout {} for {} merged into survivor {} after failed attempt {}; reason={}",
+                                            payout.id, result.toId, survivor.id, payout.attemptCount, result.message
+                                        )
+                                    } else {
+                                        payout.payoutStage = PayoutStage.PENDING
+                                        logger.warn(
+                                            "messenger payout {} for {} reverted to PENDING after failed attempt {}; reason={}",
+                                            payout.id, result.toId, payout.attemptCount, result.message
+                                        )
+                                        messengerPayoutRepository.save(payout)
+                                    }
+                                } catch (mergeEx: Exception) {
+                                    logger.error("messenger: merge failed for payout {} toId={}; reverting to PENDING", payout.id, result.toId, mergeEx)
+                                    payout.payoutStage = PayoutStage.PENDING
+                                    messengerPayoutRepository.save(payout)
+                                }
                             }
                         } catch (e: Exception) {
                             logger.error("messenger: error updating payout {} for toId={}", payout.id, result.toId, e)
@@ -869,6 +969,153 @@ class ReconServiceImpl(
                 ambassadorProperties.commissionAmount to "UNKNOWN"
             }
         }
+    }
+
+    // ── ADR-039: Payout merge helpers ────────────────────────────────────────────────────────────
+
+    /**
+     * ADR-039: Merges [absorbed] into [survivor] in-place.
+     * Orders are deduplicated by id. Tips are deduplicated by receiptId.
+     * attemptCount, failureReason, emailSent and mobileNumber are carried over per ADR-039 rules.
+     * Bank details on [survivor] are intentionally left unchanged.
+     *
+     * IMPORTANT: the caller is responsible for saving both [survivor] and [absorbed] after this call.
+     * [absorbed] must be set to PayoutStage.MERGED with mergedIntoId = survivor.id before saving.
+     */
+    private fun mergeMessengerPayoutIntoSurvivor(absorbed: MessengerPayout, survivor: MessengerPayout) {
+        // Orders: deduplicate by order id
+        absorbed.orders
+            .filter { a -> survivor.orders.none { s -> s.id == a.id } }
+            .forEach { survivor.orders.add(it) }
+        // Tips: deduplicate by receiptId (Tip.equals uses receiptId but hashCode also uses date,
+        // so the set's dedup is not reliable — guard explicitly).
+        absorbed.tips
+            ?.filter { a -> survivor.tips?.none { s -> s.receiptId == a.receiptId } != false }
+            ?.forEach { tip ->
+                if (survivor.tips == null) {
+                    survivor.tips = mutableSetOf(tip)
+                } else {
+                    survivor.tips!!.add(tip)
+                }
+            }
+        // Carry over attempt count and failure reason (absorbed count was already incremented before merge)
+        survivor.attemptCount += absorbed.attemptCount
+        survivor.failureReason = absorbed.failureReason
+        // Reset email flag so the next export triggers a fresh notification
+        survivor.emailSent = false
+        // Mobile number: backfill if survivor is blank (ADR-039 D-05)
+        if (survivor.mobileNumber.isNullOrBlank() && !absorbed.mobileNumber.isNullOrBlank()) {
+            survivor.mobileNumber = absorbed.mobileNumber
+        }
+        // Bank details: survivor keeps its own (kept current by refreshPendingPayoutBankDetails)
+    }
+
+    /**
+     * ADR-039: Merges [absorbed] into [survivor] for shop payouts.
+     * Shop payouts have no tips or mobileNumber — only orders, attemptCount, failureReason, emailSent.
+     */
+    private fun mergeShopPayoutIntoSurvivor(absorbed: ShopPayout, survivor: ShopPayout) {
+        // Orders: deduplicate by order id
+        absorbed.orders
+            .filter { a -> survivor.orders.none { s -> s.id == a.id } }
+            .forEach { survivor.orders.add(it) }
+        // Carry over attempt count and failure reason
+        survivor.attemptCount += absorbed.attemptCount
+        survivor.failureReason = absorbed.failureReason
+        // Reset email flag
+        survivor.emailSent = false
+        // Bank details: survivor keeps its own
+    }
+
+    // ── ADR-039: Cleanup endpoint implementation ─────────────────────────────────────────────────
+
+    override fun mergePendingPayouts(): MergePendingPayoutsResult {
+        val mergedEntries = mutableListOf<MergeEntry>()
+        var messengerMerges = 0
+        var shopMerges = 0
+
+        // ── Messenger payouts ──────────────────────────────────────────────────
+        val allPendingMessenger = messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING)
+        val messengerGroups = allPendingMessenger.groupBy { it.toId }
+        for ((toId, group) in messengerGroups) {
+            if (group.size < 2) continue
+            try {
+                // Sort descending by createdDate — newest first (ADR-039 D-01)
+                val sorted = group.sortedByDescending { it.createdDate }
+                val survivor = sorted.first()
+                val absorbed = sorted.drop(1)
+                for (extra in absorbed) {
+                    try {
+                        mergeMessengerPayoutIntoSurvivor(extra, survivor)
+                        extra.payoutStage = PayoutStage.MERGED
+                        extra.mergedIntoId = survivor.id
+                        messengerPayoutRepository.save(extra)
+                    } catch (e: Exception) {
+                        logger.error("[ADR-039] cleanup: failed to merge messenger payout {} into survivor {}; continuing", extra.id, survivor.id, e)
+                    }
+                }
+                messengerPayoutRepository.save(survivor)
+                messengerMerges++
+                mergedEntries.add(
+                    MergeEntry(
+                        toId = toId,
+                        payoutType = "MESSENGER",
+                        survivorId = survivor.id ?: "(no-id)",
+                        absorbedIds = absorbed.mapNotNull { it.id }
+                    )
+                )
+                logger.info("[ADR-039] cleanup: merged {} messenger extra payout(s) into survivor {} for toId={}", absorbed.size, survivor.id, toId)
+            } catch (e: Exception) {
+                logger.error("[ADR-039] cleanup: error processing messenger group for toId={}; skipping", toId, e)
+            }
+        }
+
+        // ── Shop payouts ───────────────────────────────────────────────────────
+        val allPendingShop = shopPayoutRepo.findByPayoutStage(PayoutStage.PENDING)
+        val shopGroups = allPendingShop.groupBy { it.toId }
+        for ((toId, group) in shopGroups) {
+            if (group.size < 2) continue
+            try {
+                val sorted = group.sortedByDescending { it.createdDate }
+                val survivor = sorted.first()
+                val absorbed = sorted.drop(1)
+                for (extra in absorbed) {
+                    try {
+                        mergeShopPayoutIntoSurvivor(extra, survivor)
+                        extra.payoutStage = PayoutStage.MERGED
+                        extra.mergedIntoId = survivor.id
+                        shopPayoutRepo.save(extra)
+                    } catch (e: Exception) {
+                        logger.error("[ADR-039] cleanup: failed to merge shop payout {} into survivor {}; continuing", extra.id, survivor.id, e)
+                    }
+                }
+                shopPayoutRepo.save(survivor)
+                shopMerges++
+                mergedEntries.add(
+                    MergeEntry(
+                        toId = toId,
+                        payoutType = "SHOP",
+                        survivorId = survivor.id ?: "(no-id)",
+                        absorbedIds = absorbed.mapNotNull { it.id }
+                    )
+                )
+                logger.info("[ADR-039] cleanup: merged {} shop extra payout(s) into survivor {} for toId={}", absorbed.size, survivor.id, toId)
+            } catch (e: Exception) {
+                logger.error("[ADR-039] cleanup: error processing shop group for toId={}; skipping", toId, e)
+            }
+        }
+
+        logger.info(
+            "[ADR-039] cleanup complete: messengerExamined={} messengerMerges={} shopExamined={} shopMerges={}",
+            allPendingMessenger.size, messengerMerges, allPendingShop.size, shopMerges
+        )
+        return MergePendingPayoutsResult(
+            messengerPayoutsExamined = allPendingMessenger.size,
+            messengerMergesPerformed = messengerMerges,
+            shopPayoutsExamined = allPendingShop.size,
+            shopMergesPerformed = shopMerges,
+            mergedEntries = mergedEntries
+        )
     }
 
     private fun normalizeBankAccountId(accountId: String?): String? = accountId?.replace("+27", "0")
