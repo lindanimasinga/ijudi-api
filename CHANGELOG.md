@@ -5,12 +5,16 @@
 **Branch:** `feature/ewallet-withdraw-help`
 
 **Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated
-WhatsApp notification template (`driver_payout_completed_ewallet`) for FNB eWallet payout
-recipients so they receive eWallet-appropriate wording and a "Get My Cash" button linking to
-fnb.co.za/ewallet, instead of the generic "on its way to your bank account" message in v2.
+WhatsApp UTILITY template (`driver_payout_completed_ewallet`) for FNB eWallet payout recipients.
+Template body wording is Legal-approved (see `legal-review-ewallet-help-01.md`); two BODY TEXT
+params: `{{1}}` driver name, `{{2}}` amount. Static URL button "How to withdraw" links to the
+iZinga-hosted help page `https://earn.izinga.co.za/ewallet-help` (domain pending Lindani's
+confirmation before Meta submission). BODY component only in API call — no BUTTON component.
 
 **Go-live gate:** `driver_payout_completed_ewallet` MUST be Active in Meta Business Manager before
 deploying to production. Until then the non-2xx fallback safely sends v2 for all eWallet payouts.
+Pre-submission blockers: (1) domain confirmation from Lindani; (2) Lindani confirmation on the
+ATM-fee sentence pending eWallet Pro sponsored-withdrawal decision (see ADR-038 §7).
 
 ### Changes
 

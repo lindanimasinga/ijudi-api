@@ -11,10 +11,12 @@
 ## Context
 
 FNB eWallet recipients receive their payout to a cell number, not to a bank account. The existing
-`driver_payout_completed_v2` WhatsApp template says "on its way to your bank account," which is
-inaccurate and confusing for eWallet drivers. EWALLET-HELP-01 introduces a dedicated template
-(`driver_payout_completed_ewallet`) with eWallet-appropriate wording and a "Get My Cash" static
-URL button linking to fnb.co.za/ewallet.
+`driver_payout_completed_v2` WhatsApp template is inaccurate and confusing for eWallet drivers.
+EWALLET-HELP-01 introduces a dedicated template (`driver_payout_completed_ewallet`) with
+eWallet-appropriate body wording (Legal-approved per `legal-review-ewallet-help-01.md`) and a
+static URL button labelled "How to withdraw" linking to the iZinga-hosted help page
+`https://earn.izinga.co.za/ewallet-help` (domain pending Lindani's final confirmation before Meta
+submission — do not substitute another domain).
 
 The `PayoutNotificationPort.notifyDriverPayoutCompleted` interface must be extended to carry the
 bank account type so the implementation can dispatch the correct template.
@@ -81,6 +83,14 @@ This ensures null/unknown types route to v2, never to the eWallet template.
 `driver_payout_completed_ewallet` MUST be Active in Meta Business Manager before this change is
 released to production. Until then, the non-2xx fallback (rule 4) safely sends v2 for all eWallet
 payouts.
+
+Pre-submission open items (block Meta submission until resolved):
+- **Domain confirmation:** Lindani must confirm `earn.izinga.co.za/ewallet-help` as the final URL
+  for the "How to withdraw" button before submitting the template to Meta.
+- **ATM-fee sentence:** the template body includes a sentence about ATM fees that is conditional on
+  whether iZinga secures the FNB eWallet Pro sponsored-withdrawal option. Lindani must confirm the
+  final body wording (which removes or adjusts that sentence) before Meta submission. Body text is
+  owned by Legal (`legal-review-ewallet-help-01.md`) — do not adjust it in code.
 
 ---
 
