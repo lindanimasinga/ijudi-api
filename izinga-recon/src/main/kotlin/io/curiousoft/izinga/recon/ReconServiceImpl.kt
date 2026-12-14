@@ -448,9 +448,12 @@ class ReconServiceImpl(
                 )
             }
 
-        // FEAT-001: notify each driver whose payout completed.
+        // FEAT-001 / EWALLET-HELP-01: notify each driver whose payout completed.
         // Uses payout.id as cooldown key (per-payout, not per-driver) so a driver completing
         // two separate payouts within 24h receives both notifications (see ADR-032).
+        // ADR-038: pass payout.toType to select the correct notification template.
+        // Null toType (legacy Mongo docs that deserialize with null despite Kotlin non-null type)
+        // falls back to BankAccType.CHEQUE → v2 template (safe conservative default).
         completedMessengerPayouts.forEach { payout ->
             val mobile = payout.mobileNumber
             if (!mobile.isNullOrBlank()) {
@@ -458,7 +461,8 @@ class ReconServiceImpl(
                     mobileNumber = mobile,
                     driverName = payout.toName.ifBlank { "Driver" },
                     amountPaid = payout.total,
-                    recipientId = payout.id!!
+                    recipientId = payout.id!!,
+                    bankAccType = payout.toType ?: BankAccType.CHEQUE
                 )
             } else {
                 logger.warn(

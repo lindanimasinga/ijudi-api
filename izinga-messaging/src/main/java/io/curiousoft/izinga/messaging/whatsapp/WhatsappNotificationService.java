@@ -839,13 +839,29 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
     }
 
     /**
-     * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
-     * to their bank account.
+     * FEAT-001 / EWALLET-HELP-01 (ADR-038): Notifies a driver/messenger that their payout has
+     * been completed. Template selection is based on [bankAccType]:
+     *
+     * <ul>
+     *   <li>{@link BankAccType#EWALLET} → {@code driver_payout_completed_ewallet} (UTILITY, en,
+     *       BODY component only, two TEXT params: {{1}} = driver name, {{2}} = amount).
+     *       NO button component is sent — the URL button is static in the approved template;
+     *       sending a button component causes a Meta 132000 rejection.</li>
+     *   <li>All other types → {@code driver_payout_completed_v2} (unchanged behaviour).</li>
+     * </ul>
+     *
+     * <p>Fallback rule (ADR-038):
+     * <ul>
+     *   <li>Non-2xx Meta response for the eWallet template → log status + error body and send v2.</li>
+     *   <li>{@link IOException} (ambiguous — Meta may have accepted) → log and return, NO fallback.</li>
+     * </ul>
+     * </p>
+     *
+     * <p>Go-live gate (ADR-038): {@code driver_payout_completed_ewallet} MUST be Active in Meta
+     * Business Manager before releasing to production. Until then the fallback safely sends v2.</p>
      *
      * Template: {@code driver_payout_completed_v2} — UTILITY category, en, two BODY TEXT parameters:
-     *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
-     * Template body: "Hi {{1}}, your iZinga payout of R{{2}} has been processed and is on its way
-     *   to your bank account."
+     *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00").
      *
      * Note: {@code driver_payout_completed} (v1) was deactivated due to a Meta Cloud API bug
      * (error #132001) that rejected sends even though the template appeared "Active" in Business
@@ -853,13 +869,15 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
      *
      * Cooldown key is per-payout (uses payout ID as {@code recipientId}) so a driver with two
      * completed payouts within 24h receives both notifications (ADR-032 accepted tradeoff).
+     * The cooldown is acquired once, before template selection.
      */
     @Override
     public void notifyDriverPayoutCompleted(@org.jetbrains.annotations.NotNull String mobileNumber,
                                             @org.jetbrains.annotations.NotNull String driverName,
                                             @org.jetbrains.annotations.NotNull java.math.BigDecimal amountPaid,
-                                            @org.jetbrains.annotations.NotNull String recipientId) {
-        // ADR-028: throttle — at most one notification per payout ID (per-payout cooldown key)
+                                            @org.jetbrains.annotations.NotNull String recipientId,
+                                            @org.jetbrains.annotations.NotNull BankAccType bankAccType) {
+        // ADR-028: cooldown acquired once, before template selection (per-payout cooldown key)
         if (!acquireCooldown(recipientId + ":DRIVER_PAYOUT_COMPLETED")) {
             return; // suppressed — cooldown active (edge case: same payout processed twice)
         }
@@ -873,6 +891,82 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             String safeDriverName = (driverName != null && !driverName.isBlank()) ? driverName : "Driver";
             String formattedAmount = amountPaid.setScale(2, RoundingMode.HALF_UP).toPlainString();
 
+            if (bankAccType == BankAccType.EWALLET) {
+                sendEwalletPayoutNotification(to, safeDriverName, formattedAmount, recipientId);
+            } else {
+                sendV2PayoutNotification(to, safeDriverName, formattedAmount, recipientId);
+            }
+        } catch (Exception e) {
+            LOGGER.error("Failed to send driver payout completed notification for payout {}: {}",
+                    recipientId, e.getMessage(), e);
+        }
+    }
+
+    /**
+     * ADR-038: Sends the {@code driver_payout_completed_ewallet} template.
+     * On non-2xx response, logs the error and falls back to v2.
+     * On IOException (ambiguous), logs and returns without fallback.
+     */
+    private void sendEwalletPayoutNotification(String to, String safeDriverName, String formattedAmount, String recipientId) {
+        var nameParam = new WhatsappTemplateRequest.Parameter();
+        nameParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+        nameParam.setText(safeDriverName);
+
+        var amountParam = new WhatsappTemplateRequest.Parameter();
+        amountParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
+        amountParam.setText(formattedAmount);
+
+        var bodyComponent = new WhatsappTemplateRequest.Component();
+        bodyComponent.setType(WhatsappTemplateRequest.ComponentType.BODY);
+        bodyComponent.setParameters(List.of(nameParam, amountParam));
+        // NOTE: NO button component — the URL button is static in the approved Meta template.
+        // Sending a BUTTON component causes Meta error 132000. BODY only.
+
+        var language = new WhatsappTemplateRequest.Language();
+        language.setCode("en");
+
+        var ewalletTemplate = new WhatsappTemplateRequest.Template();
+        ewalletTemplate.setName("driver_payout_completed_ewallet");
+        ewalletTemplate.setLanguage(language);
+        ewalletTemplate.setComponents(List.of(bodyComponent));
+
+        WhatsappTemplateRequest ewalletRequest = new WhatsappTemplateRequest();
+        ewalletRequest.setTo(to);
+        ewalletRequest.setTemplate(ewalletTemplate);
+
+        retrofit2.Response<WhatsappTemplateResponse> response;
+        try {
+            response = whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), ewalletRequest).execute();
+        } catch (IOException e) {
+            // IOException is ambiguous — Meta may have accepted the request before the connection dropped.
+            // ADR-038: do NOT fall back; log and return.
+            LOGGER.error("[EWALLET-HELP-01] IOException sending driver_payout_completed_ewallet for payout {} — " +
+                    "not falling back to v2 (Meta may have accepted): {}", recipientId, e.getMessage(), e);
+            return;
+        }
+
+        if (response.isSuccessful()) {
+            LOGGER.info("[EWALLET-HELP-01] Sent driver_payout_completed_ewallet for payout {}", recipientId);
+        } else {
+            // Confirmed non-2xx rejection — ADR-038: log and fall back to v2.
+            String errorBody = "(unreadable)";
+            try {
+                errorBody = response.errorBody() != null ? response.errorBody().string() : "(no body)";
+            } catch (IOException ignored) {
+                // errorBody already set
+            }
+            LOGGER.error("[EWALLET-HELP-01] driver_payout_completed_ewallet rejected by Meta for payout {} — " +
+                    "HTTP {}: {} — falling back to driver_payout_completed_v2",
+                    recipientId, response.code(), errorBody);
+            sendV2PayoutNotification(to, safeDriverName, formattedAmount, recipientId);
+        }
+    }
+
+    /**
+     * Sends the {@code driver_payout_completed_v2} template (unchanged from FEAT-001).
+     */
+    private void sendV2PayoutNotification(String to, String safeDriverName, String formattedAmount, String recipientId) {
+        try {
             var nameParam = new WhatsappTemplateRequest.Parameter();
             nameParam.setType(WhatsappTemplateRequest.ParameterType.TEXT);
             nameParam.setText(safeDriverName);
@@ -898,7 +992,7 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
             request.setTemplate(template);
             var response = whatsAppService.sendMessage(senderResolver.resolve(Audience.DRIVER, null), request).execute();
             if (response.isSuccessful()) {
-                LOGGER.info("Sent driver payout completed notification for payout {}", recipientId);
+                LOGGER.info("Sent driver payout completed (v2) notification for payout {}", recipientId);
             } else {
                 String errorBody = "(unreadable)";
                 try {
@@ -906,12 +1000,11 @@ public class WhatsappNotificationService implements AdminOnlyNotificationService
                 } catch (IOException ignored) {
                     // errorBody already set to "(unreadable)"
                 }
-                LOGGER.error("Driver payout completed notification rejected by Meta API for payout {} — HTTP {}: {}",
+                LOGGER.error("Driver payout completed (v2) notification rejected by Meta API for payout {} — HTTP {}: {}",
                         recipientId, response.code(), errorBody);
             }
-        } catch (Exception e) {
-            LOGGER.error("Failed to send driver payout completed notification for payout {}: {}",
-                    recipientId, e.getMessage(), e);
+        } catch (IOException e) {
+            LOGGER.error("IOException sending driver_payout_completed_v2 for payout {}: {}", recipientId, e.getMessage(), e);
         }
     }
 
