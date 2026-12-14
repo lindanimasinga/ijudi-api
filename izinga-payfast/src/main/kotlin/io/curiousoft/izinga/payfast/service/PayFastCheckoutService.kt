@@ -119,6 +119,13 @@ class PayFastCheckoutService(
      * Builds the signed PayFast form parameters for a subscription checkout.
      * The returned map includes the "signature" entry so the frontend can construct the form.
      *
+     * ONB-EWALLET-01b REQ-05: when the owner's emailAddress is null or blank, the
+     * "email_address" parameter is OMITTED from the PayFast request entirely.
+     * PayFast accepts a checkout request without email_address; omitting it causes PayFast
+     * to send payment confirmation to the merchant dashboard only.
+     * The signature is computed over the parameters that are present — removing email_address
+     * from the map before signing is the correct approach so the computed hash is valid.
+     *
      * SEC-TB01-03: merchantKey and passphrase are read from properties only; neither is returned
      * in the response map (passphrase is only used to compute the signature hash).
      */
@@ -138,8 +145,10 @@ class PayFastCheckoutService(
         params["return_url"] = returnUrl
         params["cancel_url"] = cancelUrl
         params["notify_url"] = properties.notifyUrl
-        // Buyer details
-        params["email_address"] = ownerEmail
+        // Buyer details — omit email_address entirely when blank (PayFast accepts without it).
+        if (!ownerEmail.isNullOrBlank()) {
+            params["email_address"] = ownerEmail
+        }
         // Transaction details
         params["m_payment_id"] = subscription.id
         params["amount"] = amountStr
@@ -152,6 +161,7 @@ class PayFastCheckoutService(
         params["cycles"] = "0"       // indefinite
 
         // Compute signature — passphrase is used internally only, never returned in the map.
+        // The signature is computed over whatever parameters are present in the map.
         val signature = signatureUtil.computeSignature(params)
         params["signature"] = signature
 
@@ -161,14 +171,17 @@ class PayFastCheckoutService(
 
     /**
      * Resolves the merchant's email address for the PayFast form.
-     * Falls back to the ownerEmailOrId value if the profile cannot be found.
+     *
+     * ONB-EWALLET-01b REQ-05: returns null when the owner profile has no email address
+     * (or cannot be found). The caller omits email_address from the PayFast request in that case.
+     * Never falls back to the owner ID or any other non-email string.
      */
-    private fun resolveOwnerEmail(ownerEmailOrId: String): String {
+    private fun resolveOwnerEmail(ownerEmailOrId: String): String? {
         return try {
-            userProfileRepo.findById(ownerEmailOrId).map { it.emailAddress ?: ownerEmailOrId }.orElse(ownerEmailOrId)
+            userProfileRepo.findById(ownerEmailOrId).map { it.emailAddress?.takeIf { e -> e.isNotBlank() } }.orElse(null)
         } catch (e: Exception) {
-            log.warn("Could not resolve owner email for ownerId={} — using ID as fallback", ownerEmailOrId)
-            ownerEmailOrId
+            log.warn("Could not resolve owner email for ownerId={} — email_address will be omitted from PayFast params", ownerEmailOrId)
+            null
         }
     }
 }
