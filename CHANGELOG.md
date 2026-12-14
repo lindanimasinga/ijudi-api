@@ -2,6 +2,51 @@
 
 ## [Unreleased]
 
+**Branch:** `feature/payout-merge`
+
+**Summary:** PAYOUT-MERGE-01 — Merge duplicate PENDING payouts on failed FNB result (ADR-039).
+When an FNB CSV result marks a PROCESSING payout as `paid=false`, the failed payout is now
+merged into the newest existing PENDING payout for the same toId (if one exists), rather than
+being reverted to PENDING as a separate entry. The failed payout becomes `MERGED` (terminal stage)
+with `mergedIntoId` set. This prevents FNB CSV fragmentation (two rows for the same driver/shop)
+and eliminates `IncorrectResultSizeDataAccessException` in the generate methods. A one-off cleanup
+endpoint `POST /recon/admin/merge-pending-payouts` (ADMIN-only) is provided to merge any existing
+duplicate PENDING payouts in production.
+
+### Changes
+
+- **`izinga-recon` `Payout.kt`**: `PayoutStage` enum gains `MERGED` (terminal). `Payout` abstract
+  class gains `mergedIntoId: String? = null` (null for all non-MERGED payouts).
+- **`izinga-recon` `ReconServiceImpl.kt`**:
+  - `updatePayoutStatus` messenger/shop `paid=false` paths: query `findAllByToIdAndPayoutStage(toId, PENDING)`;
+    if survivor found, merge + mark MERGED; else revert to PENDING (ADR-028 path, unchanged).
+  - `generatePayoutForMessengerAndOrder` and `generatePayoutForShopAndOrder`: replaced
+    `findByToIdAndPayoutStage(id, PENDING)` with `findAllByToIdAndPayoutStage` to prevent
+    `IncorrectResultSizeDataAccessException` when duplicates exist; inline merge of extras.
+  - New private helpers `mergeMessengerPayoutIntoSurvivor` and `mergeShopPayoutIntoSurvivor`:
+    merge orders (deduplicated by id), tips (deduplicated by receiptId — guards `Tip.hashCode`
+    inconsistency), attemptCount, failureReason, emailSent, mobileNumber backfill.
+  - `mergePendingPayouts()`: scan all PENDING messenger and shop payouts, merge extras per toId
+    (absorbed-first save order — see ADR-039 D-04a); run repair pass to re-attach any orders/tips
+    missing from survivors due to crash-gap; return `MergePendingPayoutsResult` summary including
+    `messengerRepairsPerformed`, `shopRepairsPerformed`, and `orphanedMergedEntries`.
+  - Code-review fixes: save-order comments added at all 4 save sites; absorbed-first vs survivor-first
+    semantics formalized and tested (ADR-039 D-04a).
+- **`izinga-recon` `ReconService.kt`**: `MergePendingPayoutsResult`, `MergeEntry` data classes;
+  `mergePendingPayouts()` method added to interface.
+- **`izinga-recon` `ReconController.kt`**: `POST /recon/admin/merge-pending-payouts` endpoint
+  (ADMIN-only via `@PreAuthorize("hasRole('ADMIN')")`).
+- **`docs/adr/ADR-039-pending-payout-merge.md`**: Architecture decision record.
+- **Existing tests updated** for `findAllByToIdAndPayoutStage(PENDING)` signature in
+  `PayoutFailureStatusUpdateTest`, `PayoutCompletionNotificationTest`, `ReconServiceImplIdempotencyTest`,
+  `CrossStageGuardPayoutTest`.
+- **New test file** `PendingPayoutMergeTest.kt`: 14 test methods covering AC-08 through AC-22.
+
+**Go-live prerequisite:** run `POST /recon/admin/merge-pending-payouts` once immediately after
+deployment to consolidate any existing duplicate PENDING payouts in production.
+
+---
+
 **Branch:** `feature/ewallet-withdraw-help`
 
 **Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated

@@ -9,6 +9,60 @@ import io.curiousoft.izinga.recon.payout.PayoutGenerationOutcome
 import java.math.BigDecimal
 import java.util.*
 
+/**
+ * ADR-039: Summary result returned by [ReconService.mergePendingPayouts].
+ *
+ * @param messengerPayoutsExamined Total PENDING messenger payout documents scanned.
+ * @param messengerMergesPerformed Number of messenger payout groups where extras were merged.
+ * @param shopPayoutsExamined      Total PENDING shop payout documents scanned.
+ * @param shopMergesPerformed      Number of shop payout groups where extras were merged.
+ * @param mergedEntries            One entry per toId where a merge was performed.
+ * @param messengerRepairsPerformed Number of messenger survivors that had missing orders/tips re-attached.
+ * @param shopRepairsPerformed      Number of shop survivors that had missing orders re-attached.
+ * @param orphanedMergedEntries     MERGED payouts whose survivor is no longer PENDING — listed for manual review.
+ */
+data class MergePendingPayoutsResult(
+    val messengerPayoutsExamined: Int,
+    val messengerMergesPerformed: Int,
+    val shopPayoutsExamined: Int,
+    val shopMergesPerformed: Int,
+    val mergedEntries: List<MergeEntry>,
+    val messengerRepairsPerformed: Int = 0,
+    val shopRepairsPerformed: Int = 0,
+    val orphanedMergedEntries: List<OrphanedMergeEntry> = emptyList()
+)
+
+/**
+ * ADR-039: Describes a MERGED payout whose [mergedIntoId] points to a payout that is no longer PENDING.
+ * Listed in [MergePendingPayoutsResult.orphanedMergedEntries] for Lindani to review.
+ * Not modified by the cleanup endpoint — only surfaced.
+ *
+ * @param survivorStage "NOT_FOUND" when the survivor document is missing; otherwise the stage name
+ *                      (e.g. "PROCESSING", "COMPLETED", "VOIDED").
+ */
+data class OrphanedMergeEntry(
+    val toId: String,
+    val payoutType: String,
+    val mergedPayoutId: String,
+    val mergedIntoId: String,
+    val survivorStage: String
+)
+
+/**
+ * ADR-039: Describes one merge operation performed by the cleanup endpoint.
+ *
+ * @param toId       The recipient id (messenger or shop) whose payouts were merged.
+ * @param payoutType "MESSENGER" or "SHOP".
+ * @param survivorId The id of the newest PENDING payout that absorbed the others.
+ * @param absorbedIds The ids of the payouts now set to MERGED.
+ */
+data class MergeEntry(
+    val toId: String,
+    val payoutType: String,
+    val survivorId: String,
+    val absorbedIds: List<String>
+)
+
 interface ReconService {
 
     /**
@@ -90,4 +144,15 @@ interface ReconService {
      * Safe to call repeatedly — the dedup index prevents duplicates even if called concurrently.
      */
     fun reconcilePendingReferralCommissions()
+
+    /**
+     * ADR-039: One-off production cleanup endpoint. Scans all PENDING messenger and shop payouts
+     * grouped by [toId]. For any [toId] with two or more PENDING payouts, merges the older ones
+     * into the NEWEST PENDING payout (highest [createdDate]) using the same logic as
+     * [updatePayoutStatus]. Idempotent: a second call with no duplicate PENDING payouts returns
+     * zero merges.
+     *
+     * ADMIN-only — secured at the controller layer with @PreAuthorize("hasRole('ADMIN')").
+     */
+    fun mergePendingPayouts(): MergePendingPayoutsResult
 }
