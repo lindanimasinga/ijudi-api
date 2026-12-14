@@ -1,8 +1,6 @@
 package io.curiousoft.izinga.recon
 
-import io.curiousoft.izinga.commons.model.BankAccType
-import io.curiousoft.izinga.commons.model.Order
-import io.curiousoft.izinga.commons.model.ShippingData
+import io.curiousoft.izinga.commons.model.*
 import io.curiousoft.izinga.commons.referral.FoodCustomerReferralCommissionRepo
 import io.curiousoft.izinga.commons.referral.FurnitureCustomerReferralCommissionRepo
 import io.curiousoft.izinga.commons.referral.StorePartnerStage1CommissionRepo
@@ -18,6 +16,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEvent
 import org.springframework.context.ApplicationEventPublisher
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.*
 
 /**
@@ -37,6 +38,13 @@ import java.util.*
  * - AC-18: mobile backfill — survivor gets mobileNumber from absorbed if survivor is blank
  * - AC-21: mergePendingPayouts() returns correct summary (counts + entries)
  * - AC-22: mergePendingPayouts() idempotent — second call with no duplicates returns zero merges
+ * - AC-23: repair pass re-attaches missing orders from MERGED payout when survivor is PENDING
+ * - AC-24: repair pass nothing to repair — idempotent second run does not save
+ * - AC-25: repair pass survivor not PENDING — listed in orphanedMergedEntries, not modified
+ * - FIX-02a: generatePayoutForMessengerAndOrder with 2 existing PENDING — inline merge runs, new order on survivor
+ * - FIX-02b: generatePayoutForShopAndOrder with 2 existing PENDING — inline merge runs, new order on survivor
+ * - FIX-03a: existsByToIdAndOrderId returns true (messenger) — NotApplicable, no save (D-03 unscoped guard)
+ * - FIX-03b: existsByToIdAndOrderId returns true (shop) — NotApplicable, no save (D-03 unscoped guard)
  */
 class PendingPayoutMergeTest {
 
@@ -460,6 +468,9 @@ class PendingPayoutMergeTest {
 
         every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns listOf(older, newer)
         every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns listOf(shopOlder, shopNewer)
+        // Repair pass: no MERGED payouts in this test
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
         every { shopPayoutRepository.save(any()) } returnsArgument 0
 
@@ -497,6 +508,9 @@ class PendingPayoutMergeTest {
 
         every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns listOf(singleMessenger)
         every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns listOf(singleShop)
+        // Repair pass: no MERGED payouts in this test
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
 
         val result = sut.mergePendingPayouts()
 
@@ -511,6 +525,8 @@ class PendingPayoutMergeTest {
     fun `AC-22b mergePendingPayouts empty collections returns zero merges`() {
         every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
         every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
 
         val result = sut.mergePendingPayouts()
 
@@ -519,6 +535,219 @@ class PendingPayoutMergeTest {
         assertEquals(0, result.messengerMergesPerformed)
         assertEquals(0, result.shopMergesPerformed)
         assertEquals(0, result.mergedEntries.size)
+    }
+
+    // ── AC-23: repair pass re-attaches missing orders ─────────────────────────
+
+    @Test
+    fun `AC-23 repair pass re-attaches missing orders from MERGED payout when survivor is PENDING`() {
+        val messId = "messenger-ac23"
+        val missingOrderId = "order-ac23-missing"
+
+        val mergedPayout = makeMessengerPayout("MRGD-AC23", messId, mutableSetOf(makeOrder(missingOrderId)))
+            .also {
+                it.id = "MRGD-AC23"
+                it.payoutStage = PayoutStage.MERGED
+                it.mergedIntoId = "SURV-AC23"
+            }
+        val survivor = makeMessengerPayout("SURV-AC23", messId, mutableSetOf())
+            .also { it.id = "SURV-AC23"; it.payoutStage = PayoutStage.PENDING }
+
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns listOf(mergedPayout)
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { messengerPayoutRepository.findById("SURV-AC23") } returns Optional.of(survivor)
+
+        val savedSurvivors = mutableListOf<MessengerPayout>()
+        every { messengerPayoutRepository.save(capture(savedSurvivors)) } returnsArgument 0
+
+        val result = sut.mergePendingPayouts()
+
+        assertEquals(1, result.messengerRepairsPerformed, "Repair pass must count one messenger repair")
+        assertEquals(0, result.shopRepairsPerformed)
+        assertEquals(0, result.orphanedMergedEntries.size)
+        val repairedSurvivor = savedSurvivors.firstOrNull { it.id == "SURV-AC23" }
+        assertNotNull(repairedSurvivor, "Survivor must be saved during repair")
+        assertTrue(repairedSurvivor!!.orders.any { it.id == missingOrderId },
+            "Survivor must now contain the missing order after repair")
+    }
+
+    @Test
+    fun `AC-23b repair pass idempotent — when survivor already has all orders no save occurs`() {
+        val messId = "messenger-ac23b"
+        val sharedOrderId = "order-ac23b"
+
+        val mergedPayout = makeMessengerPayout("MRGD-AC23B", messId, mutableSetOf(makeOrder(sharedOrderId)))
+            .also {
+                it.id = "MRGD-AC23B"
+                it.payoutStage = PayoutStage.MERGED
+                it.mergedIntoId = "SURV-AC23B"
+            }
+        // Survivor already has the order — nothing to repair
+        val survivor = makeMessengerPayout("SURV-AC23B", messId, mutableSetOf(makeOrder(sharedOrderId)))
+            .also { it.id = "SURV-AC23B"; it.payoutStage = PayoutStage.PENDING }
+
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns listOf(mergedPayout)
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { messengerPayoutRepository.findById("SURV-AC23B") } returns Optional.of(survivor)
+
+        val result = sut.mergePendingPayouts()
+
+        assertEquals(0, result.messengerRepairsPerformed, "No repairs needed when survivor already has all orders")
+        verify(exactly = 0) { messengerPayoutRepository.save(any()) }
+    }
+
+    @Test
+    fun `AC-25 repair pass survivor not PENDING — listed in orphanedMergedEntries not modified`() {
+        val messId = "messenger-ac25"
+        val mergedPayout = makeMessengerPayout("MRGD-AC25", messId, mutableSetOf(makeOrder("order-ac25")))
+            .also {
+                it.id = "MRGD-AC25"
+                it.payoutStage = PayoutStage.MERGED
+                it.mergedIntoId = "SURV-AC25"
+            }
+        val survivor = makeMessengerPayout("SURV-AC25", messId, mutableSetOf())
+            .also { it.id = "SURV-AC25"; it.payoutStage = PayoutStage.PROCESSING } // NOT PENDING
+
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.PENDING) } returns emptyList()
+        every { messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns listOf(mergedPayout)
+        every { shopPayoutRepository.findByPayoutStage(PayoutStage.MERGED) } returns emptyList()
+        every { messengerPayoutRepository.findById("SURV-AC25") } returns Optional.of(survivor)
+
+        val result = sut.mergePendingPayouts()
+
+        assertEquals(0, result.messengerRepairsPerformed, "Non-PENDING survivor must not be repaired")
+        assertEquals(1, result.orphanedMergedEntries.size, "One orphaned entry must be listed for review")
+        val entry = result.orphanedMergedEntries.first()
+        assertEquals("MRGD-AC25", entry.mergedPayoutId)
+        assertEquals("SURV-AC25", entry.mergedIntoId)
+        assertEquals("PROCESSING", entry.survivorStage)
+        verify(exactly = 0) { messengerPayoutRepository.save(any()) }
+    }
+
+    // ── FIX-02: generatePayoutFor* with 2 existing PENDING — inline merge ─────
+
+    @Test
+    fun `FIX-02a generatePayoutForMessengerAndOrder with 2 existing PENDING — inline merge runs and new order on survivor`() {
+        val messengerId = "messenger-fix02a"
+        val newOrderId = "new-order-fix02a"
+
+        val messenger = makeMessengerWithBank(messengerId)
+        val order = makeOrderForMessenger(messengerId, newOrderId)
+
+        val older = makeMessengerPayout("MPAY-OLD-FIX02", messengerId, mutableSetOf(makeOrder("old-ord-1")))
+            .also { it.id = "MPAY-OLD-FIX02"; it.createdDate = Date(1_000_000L) }
+        val newer = makeMessengerPayout("MPAY-NEW-FIX02", messengerId, mutableSetOf(makeOrder("new-ord-1")))
+            .also { it.id = "MPAY-NEW-FIX02"; it.createdDate = Date(2_000_000L) }
+
+        every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
+        every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, newOrderId) } returns false
+        // Returns 2 PENDING payouts — inline merge should run
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(newer, older)
+
+        val savedPayouts = mutableListOf<MessengerPayout>()
+        every { messengerPayoutRepository.save(capture(savedPayouts)) } returnsArgument 0
+
+        val result = sut.generatePayoutForMessengerAndOrder(order)
+
+        // No exception and result is Created
+        assertTrue(result is PayoutGenerationOutcome.Created, "Expected Created but got $result")
+
+        // Inline merge: older must be saved as MERGED
+        val savedOlder = savedPayouts.firstOrNull { it.id == "MPAY-OLD-FIX02" }
+        assertNotNull(savedOlder, "Older payout must be saved during inline merge")
+        assertEquals(PayoutStage.MERGED, savedOlder!!.payoutStage, "Older payout must become MERGED")
+        assertEquals("MPAY-NEW-FIX02", savedOlder.mergedIntoId, "Older must point to newer as survivor")
+
+        // New order attached to survivor (newer payout)
+        val savedNewer = savedPayouts.firstOrNull { it.id == "MPAY-NEW-FIX02" }
+        assertNotNull(savedNewer, "Survivor (newer) must be saved")
+        assertTrue(savedNewer!!.orders.any { it.id == newOrderId },
+            "New order must be attached to the survivor (newest PENDING)")
+    }
+
+    @Test
+    fun `FIX-02b generatePayoutForShopAndOrder with 2 existing PENDING — inline merge runs and new order on survivor`() {
+        val shopId = "shop-fix02b"
+        val newOrderId = "new-order-fix02b"
+
+        val store = makeStoreWithPaymentAgreementAndBank(shopId)
+        val order = makeOrderForShop(shopId, newOrderId)
+
+        val older = makeShopPayout("SPAY-OLD-FIX02", shopId, mutableSetOf(makeOrder("old-sord-1")))
+            .also { it.id = "SPAY-OLD-FIX02"; it.createdDate = Date(1_000_000L) }
+        val newer = makeShopPayout("SPAY-NEW-FIX02", shopId, mutableSetOf(makeOrder("new-sord-1")))
+            .also { it.id = "SPAY-NEW-FIX02"; it.createdDate = Date(2_000_000L) }
+
+        every { storeRepo.findById(shopId) } returns Optional.of(store)
+        every { shopPayoutRepository.existsByToIdAndOrderId(shopId, newOrderId) } returns false
+        // Returns 2 PENDING payouts — inline merge should run
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns listOf(newer, older)
+
+        val savedPayouts = mutableListOf<ShopPayout>()
+        every { shopPayoutRepository.save(capture(savedPayouts)) } returnsArgument 0
+
+        val result = sut.generatePayoutForShopAndOrder(order)
+
+        assertTrue(result is PayoutGenerationOutcome.Created, "Expected Created but got $result")
+
+        // Inline merge: older must be saved as MERGED
+        val savedOlder = savedPayouts.firstOrNull { it.id == "SPAY-OLD-FIX02" }
+        assertNotNull(savedOlder, "Older payout must be saved during inline merge")
+        assertEquals(PayoutStage.MERGED, savedOlder!!.payoutStage, "Older payout must become MERGED")
+        assertEquals("SPAY-NEW-FIX02", savedOlder.mergedIntoId, "Older must point to newer as survivor")
+
+        // New order attached to survivor (newer payout)
+        val savedNewer = savedPayouts.firstOrNull { it.id == "SPAY-NEW-FIX02" }
+        assertNotNull(savedNewer, "Survivor (newer) must be saved")
+        assertTrue(savedNewer!!.orders.any { it.id == newOrderId },
+            "New order must be attached to the survivor (newest PENDING)")
+    }
+
+    // ── FIX-03: existsByToIdAndOrderId returns true (order in MERGED) ─────────
+
+    @Test
+    fun `FIX-03a generatePayoutForMessengerAndOrder existsByToIdAndOrderId true — NotApplicable no save`() {
+        val messengerId = "messenger-fix03a"
+        val orderId = "order-fix03a-merged"
+
+        val messenger = makeMessengerWithBank(messengerId)
+        val order = makeOrderForMessenger(messengerId, orderId)
+
+        every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
+        // Simulates the order sitting in a MERGED payout (unscoped query covers all stages incl. MERGED)
+        every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, orderId) } returns true
+
+        val result = sut.generatePayoutForMessengerAndOrder(order)
+
+        assertTrue(result is PayoutGenerationOutcome.NotApplicable,
+            "Expected NotApplicable when order is already in a payout (MERGED or otherwise), got $result")
+        verify(exactly = 0) { messengerPayoutRepository.save(any()) }
+        verify(exactly = 0) { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) }
+    }
+
+    @Test
+    fun `FIX-03b generatePayoutForShopAndOrder existsByToIdAndOrderId true — NotApplicable no save`() {
+        val shopId = "shop-fix03b"
+        val orderId = "order-fix03b-merged"
+
+        val store = makeStoreWithPaymentAgreementAndBank(shopId)
+        val order = makeOrderForShop(shopId, orderId)
+
+        every { storeRepo.findById(shopId) } returns Optional.of(store)
+        // Simulates the order sitting in a MERGED payout (unscoped query covers all stages incl. MERGED)
+        every { shopPayoutRepository.existsByToIdAndOrderId(shopId, orderId) } returns true
+
+        val result = sut.generatePayoutForShopAndOrder(order)
+
+        assertTrue(result is PayoutGenerationOutcome.NotApplicable,
+            "Expected NotApplicable when order is already in a payout (MERGED or otherwise), got $result")
+        verify(exactly = 0) { shopPayoutRepository.save(any()) }
+        verify(exactly = 0) { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -557,4 +786,45 @@ class PendingPayoutMergeTest {
         emailNotify = "", emailAddress = "shop@test.com", emailSubject = "iZinga pay",
         orders = orders
     ).also { it.id = id }
+
+    private fun makeMessengerWithBank(id: String): UserProfile {
+        val bank = Bank().apply { name = "FNB"; accountId = "0831234567"; type = BankAccType.CHEQUE; branchCode = "250655" }
+        return UserProfile(
+            "Test Driver", UserProfile.SignUpReason.DELIVERY_DRIVER,
+            "1 Driver St", "img.jpg", "0831234567", ProfileRoles.MESSENGER
+        ).also { it.id = id; it.bank = bank; it.emailAddress = "driver@test.com" }
+    }
+
+    private fun makeOrderForMessenger(messengerId: String, orderId: String = "order-$messengerId"): Order {
+        val shippingData = ShippingData().apply { this.messengerId = messengerId; deliveryFee = 50.0 }
+        return Order().also {
+            it.id = orderId
+            it.stage = OrderStage.STAGE_7_ALL_PAID
+            it.shippingData = shippingData
+        }
+    }
+
+    private fun makeStoreWithPaymentAgreementAndBank(id: String): StoreProfile {
+        val bank = Bank().apply { name = "FNB"; accountId = "123456"; type = BankAccType.CHEQUE; branchCode = "250655" }
+        val hours = makeBusinessHours()
+        return StoreProfile(StoreType.FOOD, "Test Shop", "testshop", "1 Store St", "img.jpg",
+            "0811234567", mutableListOf("food"), hours, "owner-1", bank).also {
+            it.id = id; it.hasPaymentAgreement = true; it.emailAddress = "shop@test.com"
+        }
+    }
+
+    private fun makeOrderForShop(shopId: String, orderId: String = "order-$shopId"): Order =
+        Order().also {
+            it.id = orderId
+            it.shopId = shopId
+            it.stage = OrderStage.STAGE_7_ALL_PAID
+        }
+
+    private fun makeBusinessHours(): ArrayList<BusinessHours> {
+        val hours = ArrayList<BusinessHours>()
+        val open = Date.from(LocalDateTime.now().withHour(8).toInstant(ZoneOffset.of("+02:00")))
+        val close = Date.from(LocalDateTime.now().withHour(22).toInstant(ZoneOffset.of("+02:00")))
+        DayOfWeek.values().forEach { day -> hours.add(BusinessHours(day, open, close)) }
+        return hours
+    }
 }

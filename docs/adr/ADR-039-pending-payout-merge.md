@@ -37,10 +37,21 @@ When `updatePayoutStatus` processes a PROCESSING payout with `paid=false`:
 
 1. Query `findAllByToIdAndPayoutStage(toId, PENDING)` for the same toId.
 2. Sort by `createdDate` descending to find the newest.
-3. If non-empty: `mergeIntoSurvivor(absorbed, survivor)`, set `absorbed.payoutStage = MERGED`, `absorbed.mergedIntoId = survivor.id`, save absorbed, save survivor.
+3. If non-empty: `mergeIntoSurvivor(absorbed, survivor)`, set `absorbed.payoutStage = MERGED`, `absorbed.mergedIntoId = survivor.id`, **save survivor first, then save absorbed** (see D-04a).
 4. If empty: revert absorbed payout to PENDING (ADR-028 path, unchanged).
 
 If the merge itself throws, catch and revert absorbed to PENDING (safe fallback).
+
+### D-04a: Save order rule — context-dependent
+
+The save order depends on the stage of the absorbed payout:
+
+| Context | Absorbed stage | Save order | Crash consequence |
+|---|---|---|---|
+| `updatePayoutStatus` paid=false | PROCESSING | **Survivor first, then absorbed** | Crash leaves absorbed in PROCESSING — never exported. Orders may be absent from next CSV, but no double-pay. |
+| `mergePendingPayouts()` cleanup and inline merge in `generatePayoutFor*` | PENDING | **Absorbed first (MERGED), then survivor** | Crash after absorbed=MERGED leaves survivor without those orders — no double-pay. The repair pass (D-10a) re-attaches them. |
+
+**Never** use absorbed-first when absorbed is PROCESSING: a PROCESSING payout in-flight would remain MERGED indefinitely if survivor is saved but absorbed is not (the orders would be lost from the survivor, since PROCESSING payouts are not re-exported).
 
 ### D-05: Mobile number backfill in merge
 
@@ -64,7 +75,17 @@ Both generate methods replace `findByToIdAndPayoutStage(id, PENDING)` (single re
 
 ### D-10: One-off cleanup endpoint
 
-`POST /recon/admin/merge-pending-payouts` (ADMIN-only via `@PreAuthorize("hasRole('ADMIN')")`) scans all PENDING messenger and shop payouts, groups by `toId`, merges any group with 2+ entries, and returns a `MergePendingPayoutsResult` summary. Idempotent — a second call with no duplicates returns zero merges. Lindani triggers this manually after deployment.
+`POST /recon/admin/merge-pending-payouts` (ADMIN-only via `@PreAuthorize("hasRole('ADMIN')")`) scans all PENDING messenger and shop payouts, groups by `toId`, merges any group with 2+ entries using absorbed-first ordering (see D-04a), runs the repair pass (D-10a), and returns a `MergePendingPayoutsResult` summary. Idempotent — a second call with no duplicates or repairs returns zero merges and zero repairs. Lindani triggers this manually after deployment.
+
+### D-10a: Repair pass in mergePendingPayouts()
+
+After the duplicate-merge phase, the endpoint scans all MERGED payouts and re-attaches any orders/tips missing from their survivor (identified via `mergedIntoId`). This heals any crash gap from the absorbed-first ordering (D-04a).
+
+Rules:
+- If `mergedIntoId` points to a PENDING survivor: re-attach missing orders (and tips for messenger) using the same deduplication logic as D-07/D-08. Save survivor. Count as one repair.
+- If `mergedIntoId` points to a non-PENDING survivor (PROCESSING, COMPLETED, VOIDED): do not touch it. Add to `orphanedMergedEntries` for Lindani to review.
+- If the survivor document is not found: add to `orphanedMergedEntries` with `survivorStage = "NOT_FOUND"`.
+- Idempotent: a second run with no missing orders/tips performs 0 repairs.
 
 ---
 
@@ -77,8 +98,9 @@ Both generate methods replace `findByToIdAndPayoutStage(id, PENDING)` (single re
 - generatePayoutForMessengerAndOrder and generatePayoutForShopAndOrder no longer throw when two PENDING payouts exist.
 
 **Risks:**
-- MongoDB has no transactions. Survivor is saved after absorbed. If the process crashes between the two saves, the absorbed payout remains MERGED but the survivor does not yet have its orders. The orders will then be missing from the next CSV row. Mitigation: `existsByToIdAndOrderId` is unscoped — a re-run of payout generation will not add the orders again, but `mergePendingPayouts()` can be called a second time safely since it only acts on groups with 2+ PENDING payouts (and the absorbed payout is now MERGED, not PENDING).
-- Two PROCESSING payouts for the same toId (possible if the scheduler runs twice): handled by the sequential forEach loop which queries PENDING once per PROCESSING payout. The second PROCESSING payout's merge will also succeed if a PENDING survivor exists at that point.
+- **MongoDB no-transactions — crash gap in cleanup/inline merge path (absorbed-first):** If the process crashes after `save(absorbed=MERGED)` but before `save(survivor)`, the survivor is missing the absorbed orders. Those orders will be absent from the next CSV, but they cannot be double-paid (the absorbed payout is already MERGED and never exported). Mitigation: the repair pass in `mergePendingPayouts()` (D-10a) re-attaches missing orders idempotently. `existsByToIdAndOrderId` is unscoped so no duplicate guard is bypassed.
+- **MongoDB no-transactions — crash gap in updatePayoutStatus path (survivor-first):** If the process crashes after `save(survivor)` but before `save(absorbed=MERGED)`, the absorbed payout remains PROCESSING. It will not be re-exported (PROCESSING payouts are excluded from the PENDING bundle), but it also cannot be reprocessed. This is an orphaned PROCESSING payout. Mitigation: Lindani must run a periodic sweep (future follow-up) to detect lingering PROCESSING payouts that are stale. The save-order choice here (survivor-first) is intentional — it is the lesser of two evils versus the double-pay risk of absorbed-first.
+- **Two PROCESSING payouts for the same toId** (possible if the scheduler runs twice): handled by the sequential forEach loop which queries PENDING once per PROCESSING payout. The second PROCESSING payout's merge will also succeed if a PENDING survivor exists at that point.
 
 ---
 
@@ -99,6 +121,13 @@ Both generate methods replace `findByToIdAndPayoutStage(id, PENDING)` (single re
 | Mobile backfill | AC-18/18b | PendingPayoutMergeTest |
 | mergePendingPayouts summary correct | AC-21 | PendingPayoutMergeTest |
 | mergePendingPayouts idempotent | AC-22/22b | PendingPayoutMergeTest |
+| Repair pass re-attaches missing orders to PENDING survivor | AC-23 | PendingPayoutMergeTest |
+| Repair pass idempotent — no missing orders, no save | AC-23b | PendingPayoutMergeTest |
+| Repair pass survivor not PENDING — listed in orphanedMergedEntries | AC-25 | PendingPayoutMergeTest |
+| generatePayoutForMessengerAndOrder with 2 PENDING — inline merge | FIX-02a | PendingPayoutMergeTest |
+| generatePayoutForShopAndOrder with 2 PENDING — inline merge | FIX-02b | PendingPayoutMergeTest |
+| existsByToIdAndOrderId=true (messenger) → NotApplicable, no save | FIX-03a | PendingPayoutMergeTest |
+| existsByToIdAndOrderId=true (shop) → NotApplicable, no save | FIX-03b | PendingPayoutMergeTest |
 | GAP-3 fail path unchanged (no PENDING) | — | PayoutFailureStatusUpdateTest |
 | FEAT-001 fail path mock updated | — | PayoutCompletionNotificationTest |
 | IDEMPOTENCY tests updated | — | ReconServiceImplIdempotencyTest |
@@ -115,3 +144,4 @@ Both generate methods replace `findByToIdAndPayoutStage(id, PENDING)` (single re
 - Helper methods `mergeMessengerPayoutIntoSurvivor` and `mergeShopPayoutIntoSurvivor` added to `ReconServiceImpl`
 - `POST /recon/admin/merge-pending-payouts` added to `ReconController`
 - All existing tests updated for `findAllByToIdAndPayoutStage` signature changes
+- Code review fixes (2026-12-14): D-04a save-order rule formalized; repair pass (D-10a) added to `mergePendingPayouts()`; `OrphanedMergeEntry` added to `MergePendingPayoutsResult`; FIX-02a/b, FIX-03a/b, AC-23/23b/25 tests added

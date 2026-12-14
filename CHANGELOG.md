@@ -26,8 +26,12 @@ duplicate PENDING payouts in production.
   - New private helpers `mergeMessengerPayoutIntoSurvivor` and `mergeShopPayoutIntoSurvivor`:
     merge orders (deduplicated by id), tips (deduplicated by receiptId — guards `Tip.hashCode`
     inconsistency), attemptCount, failureReason, emailSent, mobileNumber backfill.
-  - `mergePendingPayouts()`: scan all PENDING messenger and shop payouts, merge extras per toId,
-    return `MergePendingPayoutsResult` summary.
+  - `mergePendingPayouts()`: scan all PENDING messenger and shop payouts, merge extras per toId
+    (absorbed-first save order — see ADR-039 D-04a); run repair pass to re-attach any orders/tips
+    missing from survivors due to crash-gap; return `MergePendingPayoutsResult` summary including
+    `messengerRepairsPerformed`, `shopRepairsPerformed`, and `orphanedMergedEntries`.
+  - Code-review fixes: save-order comments added at all 4 save sites; absorbed-first vs survivor-first
+    semantics formalized and tested (ADR-039 D-04a).
 - **`izinga-recon` `ReconService.kt`**: `MergePendingPayoutsResult`, `MergeEntry` data classes;
   `mergePendingPayouts()` method added to interface.
 - **`izinga-recon` `ReconController.kt`**: `POST /recon/admin/merge-pending-payouts` endpoint

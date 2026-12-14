@@ -17,13 +17,35 @@ import java.util.*
  * @param shopPayoutsExamined      Total PENDING shop payout documents scanned.
  * @param shopMergesPerformed      Number of shop payout groups where extras were merged.
  * @param mergedEntries            One entry per toId where a merge was performed.
+ * @param messengerRepairsPerformed Number of messenger survivors that had missing orders/tips re-attached.
+ * @param shopRepairsPerformed      Number of shop survivors that had missing orders re-attached.
+ * @param orphanedMergedEntries     MERGED payouts whose survivor is no longer PENDING — listed for manual review.
  */
 data class MergePendingPayoutsResult(
     val messengerPayoutsExamined: Int,
     val messengerMergesPerformed: Int,
     val shopPayoutsExamined: Int,
     val shopMergesPerformed: Int,
-    val mergedEntries: List<MergeEntry>
+    val mergedEntries: List<MergeEntry>,
+    val messengerRepairsPerformed: Int = 0,
+    val shopRepairsPerformed: Int = 0,
+    val orphanedMergedEntries: List<OrphanedMergeEntry> = emptyList()
+)
+
+/**
+ * ADR-039: Describes a MERGED payout whose [mergedIntoId] points to a payout that is no longer PENDING.
+ * Listed in [MergePendingPayoutsResult.orphanedMergedEntries] for Lindani to review.
+ * Not modified by the cleanup endpoint — only surfaced.
+ *
+ * @param survivorStage "NOT_FOUND" when the survivor document is missing; otherwise the stage name
+ *                      (e.g. "PROCESSING", "COMPLETED", "VOIDED").
+ */
+data class OrphanedMergeEntry(
+    val toId: String,
+    val payoutType: String,
+    val mergedPayoutId: String,
+    val mergedIntoId: String,
+    val survivorStage: String
 )
 
 /**

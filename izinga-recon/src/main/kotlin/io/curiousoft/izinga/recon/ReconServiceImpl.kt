@@ -136,7 +136,11 @@ class ReconServiceImpl(
                     mergeShopPayoutIntoSurvivor(extra, survivor)
                     extra.payoutStage = PayoutStage.MERGED
                     extra.mergedIntoId = survivor.id
-                    shopPayoutRepo.save(extra)
+                    // ADR-039 save order: absorbed-first because absorbed is PENDING.
+                    // A crash after save(absorbed=MERGED) leaves absorbed orders unattached to survivor;
+                    // the repair pass in mergePendingPayouts() re-attaches them on next run.
+                    // Survivor-first would be WRONG: a crash leaves orders in two PENDING rows, paying twice.
+                    shopPayoutRepo.save(extra) // extra becomes MERGED
                 } catch (e: Exception) {
                     logger.error("[ADR-039] inline merge of extra shop payout {} failed; continuing", extra.id, e)
                 }
@@ -231,7 +235,11 @@ class ReconServiceImpl(
                     mergeMessengerPayoutIntoSurvivor(extra, survivor)
                     extra.payoutStage = PayoutStage.MERGED
                     extra.mergedIntoId = survivor.id
-                    messengerPayoutRepository.save(extra)
+                    // ADR-039 save order: absorbed-first because absorbed is PENDING.
+                    // A crash after save(absorbed=MERGED) leaves absorbed orders unattached to survivor;
+                    // the repair pass in mergePendingPayouts() re-attaches them on next run.
+                    // Survivor-first would be WRONG: a crash leaves orders in two PENDING rows, paying twice.
+                    messengerPayoutRepository.save(extra) // extra becomes MERGED
                 } catch (e: Exception) {
                     logger.error("[ADR-039] inline merge of extra messenger payout {} failed; continuing", extra.id, e)
                 }
@@ -431,8 +439,11 @@ class ReconServiceImpl(
                                         mergeShopPayoutIntoSurvivor(payout, survivor)
                                         payout.payoutStage = PayoutStage.MERGED
                                         payout.mergedIntoId = survivor.id
+                                        // ADR-039 save order: survivor-first because absorbed is PROCESSING.
+                                        // A crash after save(survivor) leaves absorbed in PROCESSING — never exported.
+                                        // Absorbed-first here would be risky only if the survivor were PENDING (cleanup path).
                                         shopPayoutRepo.save(survivor)
-                                        shopPayoutRepo.save(payout)
+                                        shopPayoutRepo.save(payout) // payout becomes MERGED
                                         logger.info(
                                             "shop payout {} for {} merged into survivor {} after failed attempt {}; reason={}",
                                             payout.id, result.toId, survivor.id, payout.attemptCount, result.message
@@ -511,8 +522,11 @@ class ReconServiceImpl(
                                         mergeMessengerPayoutIntoSurvivor(payout, survivor)
                                         payout.payoutStage = PayoutStage.MERGED
                                         payout.mergedIntoId = survivor.id
+                                        // ADR-039 save order: survivor-first because absorbed is PROCESSING.
+                                        // A crash after save(survivor) leaves absorbed in PROCESSING — never exported.
+                                        // Absorbed-first here would be risky only if the survivor were PENDING (cleanup path).
                                         messengerPayoutRepository.save(survivor)
-                                        messengerPayoutRepository.save(payout)
+                                        messengerPayoutRepository.save(payout) // payout becomes MERGED
                                         logger.info(
                                             "messenger payout {} for {} merged into survivor {} after failed attempt {}; reason={}",
                                             payout.id, result.toId, survivor.id, payout.attemptCount, result.message
@@ -1049,7 +1063,11 @@ class ReconServiceImpl(
                         mergeMessengerPayoutIntoSurvivor(extra, survivor)
                         extra.payoutStage = PayoutStage.MERGED
                         extra.mergedIntoId = survivor.id
-                        messengerPayoutRepository.save(extra)
+                        // ADR-039 save order: absorbed-first because absorbed is PENDING.
+                        // A crash after save(absorbed=MERGED) leaves absorbed orders unattached to survivor;
+                        // the repair pass below re-attaches them. Survivor-first would be WRONG here:
+                        // a crash leaves the same orders in two PENDING rows — paying twice on next CSV export.
+                        messengerPayoutRepository.save(extra) // extra becomes MERGED
                     } catch (e: Exception) {
                         logger.error("[ADR-039] cleanup: failed to merge messenger payout {} into survivor {}; continuing", extra.id, survivor.id, e)
                     }
@@ -1084,7 +1102,9 @@ class ReconServiceImpl(
                         mergeShopPayoutIntoSurvivor(extra, survivor)
                         extra.payoutStage = PayoutStage.MERGED
                         extra.mergedIntoId = survivor.id
-                        shopPayoutRepo.save(extra)
+                        // ADR-039 save order: absorbed-first because absorbed is PENDING.
+                        // See messenger cleanup block above for the full rationale.
+                        shopPayoutRepo.save(extra) // extra becomes MERGED
                     } catch (e: Exception) {
                         logger.error("[ADR-039] cleanup: failed to merge shop payout {} into survivor {}; continuing", extra.id, survivor.id, e)
                     }
@@ -1105,16 +1125,131 @@ class ReconServiceImpl(
             }
         }
 
+        // ── Repair pass: re-attach missing orders/tips from MERGED payouts to their survivors ─────
+        // ADR-039: absorbed-first ordering means a crash after save(absorbed=MERGED) but before
+        // save(survivor) leaves the absorbed orders unattached to the survivor. This repair pass
+        // detects and heals those gaps idempotently.
+        // MERGED payouts whose mergedIntoId points to a non-PENDING survivor are listed in
+        // orphanedMergedEntries for manual review — we do not touch them.
+        var messengerRepairs = 0
+        var shopRepairs = 0
+        val orphanedEntries = mutableListOf<OrphanedMergeEntry>()
+
+        // ── Messenger repair ───────────────────────────────────────────────────
+        val allMergedMessenger = messengerPayoutRepository.findByPayoutStage(PayoutStage.MERGED)
+        allMergedMessenger
+            .filter { !it.mergedIntoId.isNullOrBlank() }
+            .forEach { mergedPayout ->
+                val survivorId = mergedPayout.mergedIntoId!!
+                try {
+                    val survivor = messengerPayoutRepository.findByIdOrNull(survivorId)
+                    when {
+                        survivor == null -> {
+                            logger.warn("[ADR-039] repair: survivor {} not found for MERGED messenger payout {}", survivorId, mergedPayout.id)
+                            orphanedEntries.add(OrphanedMergeEntry(
+                                toId = mergedPayout.toId, payoutType = "MESSENGER",
+                                mergedPayoutId = mergedPayout.id ?: "(no-id)",
+                                mergedIntoId = survivorId, survivorStage = "NOT_FOUND"
+                            ))
+                        }
+                        survivor.payoutStage != PayoutStage.PENDING -> {
+                            logger.info(
+                                "[ADR-039] repair: survivor {} for MERGED messenger payout {} is {} (not PENDING); listed for review",
+                                survivorId, mergedPayout.id, survivor.payoutStage
+                            )
+                            orphanedEntries.add(OrphanedMergeEntry(
+                                toId = mergedPayout.toId, payoutType = "MESSENGER",
+                                mergedPayoutId = mergedPayout.id ?: "(no-id)",
+                                mergedIntoId = survivorId, survivorStage = survivor.payoutStage.name
+                            ))
+                        }
+                        else -> {
+                            // Survivor is PENDING — re-attach any orders/tips missing from it
+                            val missingOrders = mergedPayout.orders.filter { a -> survivor.orders.none { s -> s.id == a.id } }
+                            val missingTips = mergedPayout.tips
+                                ?.filter { a -> survivor.tips?.none { s -> s.receiptId == a.receiptId } != false }
+                                ?: emptyList()
+                            if (missingOrders.isNotEmpty() || missingTips.isNotEmpty()) {
+                                missingOrders.forEach { survivor.orders.add(it) }
+                                missingTips.forEach { tip ->
+                                    if (survivor.tips == null) survivor.tips = mutableSetOf(tip)
+                                    else survivor.tips!!.add(tip)
+                                }
+                                messengerPayoutRepository.save(survivor)
+                                messengerRepairs++
+                                logger.info(
+                                    "[ADR-039] repair: re-attached {} order(s) and {} tip(s) from MERGED {} to survivor {}",
+                                    missingOrders.size, missingTips.size, mergedPayout.id, survivorId
+                                )
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.error("[ADR-039] repair: error processing MERGED messenger payout {}; skipping", mergedPayout.id, e)
+                }
+            }
+
+        // ── Shop repair ────────────────────────────────────────────────────────
+        val allMergedShop = shopPayoutRepo.findByPayoutStage(PayoutStage.MERGED)
+        allMergedShop
+            .filter { !it.mergedIntoId.isNullOrBlank() }
+            .forEach { mergedPayout ->
+                val survivorId = mergedPayout.mergedIntoId!!
+                try {
+                    val survivor = shopPayoutRepo.findByIdOrNull(survivorId)
+                    when {
+                        survivor == null -> {
+                            logger.warn("[ADR-039] repair: survivor {} not found for MERGED shop payout {}", survivorId, mergedPayout.id)
+                            orphanedEntries.add(OrphanedMergeEntry(
+                                toId = mergedPayout.toId, payoutType = "SHOP",
+                                mergedPayoutId = mergedPayout.id ?: "(no-id)",
+                                mergedIntoId = survivorId, survivorStage = "NOT_FOUND"
+                            ))
+                        }
+                        survivor.payoutStage != PayoutStage.PENDING -> {
+                            logger.info(
+                                "[ADR-039] repair: survivor {} for MERGED shop payout {} is {} (not PENDING); listed for review",
+                                survivorId, mergedPayout.id, survivor.payoutStage
+                            )
+                            orphanedEntries.add(OrphanedMergeEntry(
+                                toId = mergedPayout.toId, payoutType = "SHOP",
+                                mergedPayoutId = mergedPayout.id ?: "(no-id)",
+                                mergedIntoId = survivorId, survivorStage = survivor.payoutStage.name
+                            ))
+                        }
+                        else -> {
+                            val missingOrders = mergedPayout.orders.filter { a -> survivor.orders.none { s -> s.id == a.id } }
+                            if (missingOrders.isNotEmpty()) {
+                                missingOrders.forEach { survivor.orders.add(it) }
+                                shopPayoutRepo.save(survivor)
+                                shopRepairs++
+                                logger.info(
+                                    "[ADR-039] repair: re-attached {} order(s) from MERGED shop payout {} to survivor {}",
+                                    missingOrders.size, mergedPayout.id, survivorId
+                                )
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    logger.error("[ADR-039] repair: error processing MERGED shop payout {}; skipping", mergedPayout.id, e)
+                }
+            }
+
         logger.info(
-            "[ADR-039] cleanup complete: messengerExamined={} messengerMerges={} shopExamined={} shopMerges={}",
-            allPendingMessenger.size, messengerMerges, allPendingShop.size, shopMerges
+            "[ADR-039] cleanup complete: messengerExamined={} messengerMerges={} shopExamined={} shopMerges={} " +
+            "messengerRepairs={} shopRepairs={} orphaned={}",
+            allPendingMessenger.size, messengerMerges, allPendingShop.size, shopMerges,
+            messengerRepairs, shopRepairs, orphanedEntries.size
         )
         return MergePendingPayoutsResult(
             messengerPayoutsExamined = allPendingMessenger.size,
             messengerMergesPerformed = messengerMerges,
             shopPayoutsExamined = allPendingShop.size,
             shopMergesPerformed = shopMerges,
-            mergedEntries = mergedEntries
+            mergedEntries = mergedEntries,
+            messengerRepairsPerformed = messengerRepairs,
+            shopRepairsPerformed = shopRepairs,
+            orphanedMergedEntries = orphanedEntries
         )
     }
 
