@@ -1,6 +1,31 @@
 # Changelog
 
-## [Unreleased]
+## [1.25.0] — 2026-12-15
+
+**Release type:** Minor Feature Release — PAYOUT-MERGE-01 (ADR-039) + EWALLET-HELP-01 Scope 1 (ADR-038).
+
+**Release gates:**
+- Code Review PASS on both features: EWALLET-HELP-01 merged to develop 0019838b; PAYOUT-MERGE-01 36e87fc7 merged to develop a3c6a1af.
+- Full reactor suite green on the release branch.
+- QA Gate 1 live UAT PASS on 2026-12-15, run 2, on an isolated-m2 build of a3c6a1af:
+  - real izinga-pay tip with Yoco test mode and a mock Yoco event;
+  - two failed payouts merged into the newest PENDING;
+  - next tip joined the survivor, and tip_message showed balance 40.00;
+  - paid result sent `driver_payout_completed_ewallet` with Meta 200.
+  - Run 1 was void because of stale ~/.m2 jars.
+- Meta template `driver_payout_completed_ewallet` is ACTIVE.
+- Release approved by Lindani Masinga 2026-12-15.
+
+**Not verified live:** idempotency of `POST /recon/admin/merge-pending-payouts`. It needs an ADMIN token that agents may not handle, so Lindani runs it after deploy.
+
+**Deployment sequence:** deploy the ijudi-api backend. The template's "Read More" button links to `https://earn.izinga.co.za/ewallet-help` (izinga-onboarding 1.33.0). The message is only sent when an FNB results upload marks an eWallet payout paid. Do not submit eWallet results until onboarding 1.33.0 is live.
+
+**Rollback:** redeploying 1.24.0 is only safe while NO payout has stage `MERGED`.
+- 1.24.0's `PayoutStage` enum has no `MERGED`. Loading such a document fails, which breaks the date-range admin payout lists (`GET /recon/payoutBundle`).
+- Once the merge endpoint has run, or any failed result has merged, roll forward with a fix instead of rolling back.
+- Survivors keep the merged orders either way, so no money is lost or duplicated.
+
+---
 
 **Branch:** `feature/payout-merge`
 
@@ -52,14 +77,13 @@ deployment to consolidate any existing duplicate PENDING payouts in production.
 **Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated
 WhatsApp UTILITY template (`driver_payout_completed_ewallet`) for FNB eWallet payout recipients.
 Template body wording is Legal-approved (see `legal-review-ewallet-help-01.md`); two BODY TEXT
-params: `{{1}}` driver name, `{{2}}` amount. Static URL button "How to withdraw" links to the
-iZinga-hosted help page `https://earn.izinga.co.za/ewallet-help` (domain pending Lindani's
-confirmation before Meta submission). BODY component only in API call — no BUTTON component.
+params: `{{1}}` driver name, `{{2}}` amount. Static URL button "Read More" links to the
+iZinga-hosted help page `https://earn.izinga.co.za/ewallet-help`. The final approved template
+contains no fee or ATM-cost wording (Lindani, 2026-12-14). BODY component only in API call —
+no BUTTON component.
 
-**Go-live gate:** `driver_payout_completed_ewallet` MUST be Active in Meta Business Manager before
-deploying to production. Until then the non-2xx fallback safely sends v2 for all eWallet payouts.
-Pre-submission blockers: (1) domain confirmation from Lindani; (2) Lindani confirmation on the
-ATM-fee sentence pending eWallet Pro sponsored-withdrawal decision (see ADR-038 §7).
+**Go-live gate (met):** `driver_payout_completed_ewallet` is ACTIVE in Meta Business Manager
+(verified 2026-12-14). The non-2xx fallback to v2 remains as a safety net.
 
 ### Changes
 
