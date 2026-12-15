@@ -209,7 +209,7 @@ class CrossStageGuardPayoutTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, orderId) } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } returns savedPayout
 
         val result = sut.generatePayoutForMessengerAndOrder(order)

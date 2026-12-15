@@ -1,5 +1,116 @@
 # Changelog
 
+## [1.25.0] — 2026-12-15
+
+**Release type:** Minor Feature Release — PAYOUT-MERGE-01 (ADR-039) + EWALLET-HELP-01 Scope 1 (ADR-038).
+
+**Release gates:**
+- Code Review PASS on both features: EWALLET-HELP-01 merged to develop 0019838b; PAYOUT-MERGE-01 36e87fc7 merged to develop a3c6a1af.
+- Full reactor suite green on the release branch.
+- QA Gate 1 live UAT PASS on 2026-12-15, run 2, on an isolated-m2 build of a3c6a1af:
+  - real izinga-pay tip with Yoco test mode and a mock Yoco event;
+  - two failed payouts merged into the newest PENDING;
+  - next tip joined the survivor, and tip_message showed balance 40.00;
+  - paid result sent `driver_payout_completed_ewallet` with Meta 200.
+  - Run 1 was void because of stale ~/.m2 jars.
+- Meta template `driver_payout_completed_ewallet` is ACTIVE.
+- Release approved by Lindani Masinga 2026-12-15.
+
+**Not verified live:** idempotency of `POST /recon/admin/merge-pending-payouts`. It needs an ADMIN token that agents may not handle, so Lindani runs it after deploy.
+
+**Deployment sequence:** deploy the ijudi-api backend. The template's "Read More" button links to `https://earn.izinga.co.za/ewallet-help` (izinga-onboarding 1.33.0). The message is only sent when an FNB results upload marks an eWallet payout paid. Do not submit eWallet results until onboarding 1.33.0 is live.
+
+**Rollback:** redeploying 1.24.0 is only safe while NO payout has stage `MERGED`.
+- 1.24.0's `PayoutStage` enum has no `MERGED`. Loading such a document fails, which breaks the date-range admin payout lists (`GET /recon/payoutBundle`).
+- Once the merge endpoint has run, or any failed result has merged, roll forward with a fix instead of rolling back.
+- Survivors keep the merged orders either way, so no money is lost or duplicated.
+
+---
+
+**Branch:** `feature/payout-merge`
+
+**Summary:** PAYOUT-MERGE-01 — Merge duplicate PENDING payouts on failed FNB result (ADR-039).
+When an FNB CSV result marks a PROCESSING payout as `paid=false`, the failed payout is now
+merged into the newest existing PENDING payout for the same toId (if one exists), rather than
+being reverted to PENDING as a separate entry. The failed payout becomes `MERGED` (terminal stage)
+with `mergedIntoId` set. This prevents FNB CSV fragmentation (two rows for the same driver/shop)
+and eliminates `IncorrectResultSizeDataAccessException` in the generate methods. A one-off cleanup
+endpoint `POST /recon/admin/merge-pending-payouts` (ADMIN-only) is provided to merge any existing
+duplicate PENDING payouts in production.
+
+### Changes
+
+- **`izinga-recon` `Payout.kt`**: `PayoutStage` enum gains `MERGED` (terminal). `Payout` abstract
+  class gains `mergedIntoId: String? = null` (null for all non-MERGED payouts).
+- **`izinga-recon` `ReconServiceImpl.kt`**:
+  - `updatePayoutStatus` messenger/shop `paid=false` paths: query `findAllByToIdAndPayoutStage(toId, PENDING)`;
+    if survivor found, merge + mark MERGED; else revert to PENDING (ADR-028 path, unchanged).
+  - `generatePayoutForMessengerAndOrder` and `generatePayoutForShopAndOrder`: replaced
+    `findByToIdAndPayoutStage(id, PENDING)` with `findAllByToIdAndPayoutStage` to prevent
+    `IncorrectResultSizeDataAccessException` when duplicates exist; inline merge of extras.
+  - New private helpers `mergeMessengerPayoutIntoSurvivor` and `mergeShopPayoutIntoSurvivor`:
+    merge orders (deduplicated by id), tips (deduplicated by receiptId — guards `Tip.hashCode`
+    inconsistency), attemptCount, failureReason, emailSent, mobileNumber backfill.
+  - `mergePendingPayouts()`: scan all PENDING messenger and shop payouts, merge extras per toId
+    (absorbed-first save order — see ADR-039 D-04a); run repair pass to re-attach any orders/tips
+    missing from survivors due to crash-gap; return `MergePendingPayoutsResult` summary including
+    `messengerRepairsPerformed`, `shopRepairsPerformed`, and `orphanedMergedEntries`.
+  - Code-review fixes: save-order comments added at all 4 save sites; absorbed-first vs survivor-first
+    semantics formalized and tested (ADR-039 D-04a).
+- **`izinga-recon` `ReconService.kt`**: `MergePendingPayoutsResult`, `MergeEntry` data classes;
+  `mergePendingPayouts()` method added to interface.
+- **`izinga-recon` `ReconController.kt`**: `POST /recon/admin/merge-pending-payouts` endpoint
+  (ADMIN-only via `@PreAuthorize("hasRole('ADMIN')")`).
+- **`docs/adr/ADR-039-pending-payout-merge.md`**: Architecture decision record.
+- **Existing tests updated** for `findAllByToIdAndPayoutStage(PENDING)` signature in
+  `PayoutFailureStatusUpdateTest`, `PayoutCompletionNotificationTest`, `ReconServiceImplIdempotencyTest`,
+  `CrossStageGuardPayoutTest`.
+- **New test file** `PendingPayoutMergeTest.kt`: 14 test methods covering AC-08 through AC-22.
+
+**Go-live prerequisite:** run `POST /recon/admin/merge-pending-payouts` once immediately after
+deployment to consolidate any existing duplicate PENDING payouts in production.
+
+---
+
+**Branch:** `feature/ewallet-withdraw-help`
+
+**Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated
+WhatsApp UTILITY template (`driver_payout_completed_ewallet`) for FNB eWallet payout recipients.
+Template body wording is Legal-approved (see `legal-review-ewallet-help-01.md`); two BODY TEXT
+params: `{{1}}` driver name, `{{2}}` amount. Static URL button "Read More" links to the
+iZinga-hosted help page `https://earn.izinga.co.za/ewallet-help`. The final approved template
+contains no fee or ATM-cost wording (Lindani, 2026-12-14). BODY component only in API call —
+no BUTTON component.
+
+**Go-live gate (met):** `driver_payout_completed_ewallet` is ACTIVE in Meta Business Manager
+(verified 2026-12-14). The non-2xx fallback to v2 remains as a safety net.
+
+### Changes
+
+- **`izinga-commons` `PayoutNotificationPort.kt`**: `notifyDriverPayoutCompleted` gains a required
+  fifth parameter `bankAccType: BankAccType` (ADR-038). No default value — explicit at every call
+  site.
+- **`izinga-messaging` `WhatsappNotificationService.java`**: `notifyDriverPayoutCompleted`
+  dispatches `driver_payout_completed_ewallet` (BODY-only, two TEXT params, NO BUTTON component)
+  when `bankAccType == EWALLET`. All other types dispatch `driver_payout_completed_v2` unchanged.
+  On non-2xx from the eWallet template, logs and falls back to v2. On `IOException`, logs and
+  returns without fallback (Meta may have already accepted — no duplicate guard needed).
+- **`izinga-recon` `ReconServiceImpl.kt`**: `updatePayoutStatus` call site passes
+  `bankAccType = payout.toType ?: BankAccType.CHEQUE` (null guard for legacy Mongo documents).
+- **`docs/adr/ADR-038-ewallet-payout-notification-dispatch.md`**: documents port change, dispatch
+  rule, fallback rule, IOException no-fallback rule, null-type fallback rule, and go-live gate.
+
+### Tests
+
+- **`izinga-messaging` `WhatsappNotificationServiceTest.java`**: all existing
+  `notifyDriverPayoutCompleted` calls updated with `BankAccType.CHEQUE` as 5th arg. New tests:
+  EWALLET dispatches ewallet template (BODY-only verified); CHEQUE and SAVINGS dispatch v2;
+  eWallet non-2xx falls back to v2; eWallet IOException no fallback; `BankAccType` import added.
+- **`izinga-recon` `PayoutCompletionNotificationTest.kt`**: all existing verify/every calls
+  updated with 5th param. New tests: EWALLET payout passes `BankAccType.EWALLET`; CHEQUE payout
+  passes `BankAccType.CHEQUE`; null `toType` passes `BankAccType.CHEQUE` (reflection to simulate
+  legacy Mongo document).
+
 ## [1.24.0] — 2026-12-14
 
 **Branch:** `feature/email-optional-ewallet-guard`

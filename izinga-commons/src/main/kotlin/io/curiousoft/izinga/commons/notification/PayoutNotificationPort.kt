@@ -1,5 +1,6 @@
 package io.curiousoft.izinga.commons.notification
 
+import io.curiousoft.izinga.commons.model.BankAccType
 import java.math.BigDecimal
 
 /**
@@ -55,8 +56,14 @@ interface PayoutNotificationPort {
     fun notifyStoreMissingBankDetails(mobileNumber: String, storeName: String, recipientId: String)
 
     /**
-     * FEAT-001: Notifies a driver/messenger that their payout has been completed and is on its way
-     * to their bank account.
+     * FEAT-001 / EWALLET-HELP-01: Notifies a driver/messenger that their payout has been completed.
+     *
+     * Dispatch rules (ADR-038):
+     *   - [bankAccType] == [BankAccType.EWALLET] → dispatch template `driver_payout_completed_ewallet`
+     *     (UTILITY, en, BODY-only, two TEXT params: {{1}} = driver name, {{2}} = amount).
+     *     If Meta returns a non-2xx response, log the status + error body and fall back to `driver_payout_completed_v2`.
+     *     If [IOException] is thrown (ambiguous — Meta may have accepted), log and return; do NOT fall back.
+     *   - All other types → dispatch `driver_payout_completed_v2` unchanged.
      *
      * Template: `driver_payout_completed_v2` — UTILITY category, en, two BODY TEXT parameters:
      *   {{1}} = driver name, {{2}} = amount paid (formatted as plain decimal, e.g. "103.00")
@@ -74,10 +81,22 @@ interface PayoutNotificationPort {
      * design decision (FEAT-001 ADR-032) — using the payout ID avoids the per-driver suppression
      * tradeoff noted in the architect's review.
      *
+     * Go-live gate (ADR-038): `driver_payout_completed_ewallet` MUST be Active in Meta Business
+     * Manager before this change is released to production. Until then the fallback safely sends v2.
+     *
      * @param mobileNumber normalised or raw mobile number of the driver.
      * @param driverName   display name of the driver (or fallback "Driver").
      * @param amountPaid   the total amount paid out in this payout.
      * @param recipientId  the payout's id — used as the throttle key (per-payout, not per-driver).
+     * @param bankAccType  the bank account type of the payout recipient. Callers MUST pass this
+     *                     explicitly (no default). Legacy Mongo docs that deserialize with a null
+     *                     [MessengerPayout.toType] should be passed [BankAccType.CHEQUE] as the fallback.
      */
-    fun notifyDriverPayoutCompleted(mobileNumber: String, driverName: String, amountPaid: BigDecimal, recipientId: String)
+    fun notifyDriverPayoutCompleted(
+        mobileNumber: String,
+        driverName: String,
+        amountPaid: BigDecimal,
+        recipientId: String,
+        bankAccType: BankAccType
+    )
 }

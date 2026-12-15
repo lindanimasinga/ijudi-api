@@ -246,7 +246,7 @@ class ReconServiceImplProfileUpdateTest {
         every { storeRepo.findById("shop-1") } returns java.util.Optional.of(store)
         // ADR-028: cross-stage guard must return false so the success path is reached
         every { shopPayoutRepository.existsByToIdAndOrderId("shop-1", "order-1") } returns false
-        every { shopPayoutRepository.findByToIdAndPayoutStage("shop-1", PayoutStage.PENDING) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage("shop-1", PayoutStage.PENDING) } returns emptyList()
         every { shopPayoutRepository.save(any()) } answers { firstArg() }
 
         val outcome = sut.generatePayoutForShopAndOrder(order)
@@ -285,7 +285,7 @@ class ReconServiceImplProfileUpdateTest {
         every { userProfileRepo.findById("messenger-1") } returns java.util.Optional.of(messenger)
         // ADR-028: cross-stage guard must return false so the success path is reached
         every { messengerPayoutRepository.existsByToIdAndOrderId("messenger-1", "order-2") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage("messenger-1", PayoutStage.PENDING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage("messenger-1", PayoutStage.PENDING) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } answers { firstArg() }
 
         val outcome = sut.generatePayoutForMessengerAndOrder(order)
