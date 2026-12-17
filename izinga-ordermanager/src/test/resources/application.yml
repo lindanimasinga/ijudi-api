@@ -3,8 +3,10 @@ admin:
 allowed:
     origins: http://localhost:4200,https://dev.celestemonique.com,https://api-uat.izinga.co.za,app://izinga
 amz:
-    accessKey: AKIAUTE3KPBGHYXR3V6C
-    secretKey: 4hRJirV5PsHO4TudToJ9C94n25pkGn9EPoQFKj+3
+    # SEC-CRIT-01: real IAM keys removed from test config — replaced with obvious placeholders.
+    # Rotate the production key (see ADR-SEC-CRIT-01). Never restore real key values here.
+    accessKey: AKIAFAKE000FAKE000FAKE000FAKE0A
+    secretKey: FAKEFAKEsecretplaceholderdonotusedonotusedonotuse
 google:
     api:
         key: AIzaSyCvhRKdFBDc0xNCugU21RW_Lc3e3eHSnPE

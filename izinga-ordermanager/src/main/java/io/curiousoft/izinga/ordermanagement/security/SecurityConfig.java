@@ -87,6 +87,29 @@ public class SecurityConfig {
                         // @PreAuthorize alone cannot produce 401 for anonymous callers while anyRequest().permitAll()
                         // is in effect — the filter chain must demand the token first. Never remove.
                         .requestMatchers(PATCH, "/user/*").authenticated()
+                        // SEC-PII-01: gate /user collection and individual profile REST endpoints.
+                        // GET /user (collection) — returns all profiles incl. bank/PII — admin roles only.
+                        // GET /user/** (single profile + sub-paths) — requires auth; fine-grained
+                        //   ownership/ADMIN enforcement is done by @PreAuthorize in-controller.
+                        // POST /user stays public — self-registration flow; role-stripping applied
+                        //   in UserController.create() (Fix F4-1) is the compensating control.
+                        .requestMatchers(GET, "/user").hasAnyRole("ADMIN", "MESSENGER_ADMIN", "STORE_ADMIN")
+                        .requestMatchers(GET, "/user/**").authenticated()
+                        // WhatsApp webhook: Meta sends these without a Bearer token — must remain public.
+                        // Authenticity enforced by HMAC signature (WhatsAppWebhookController.verifyHmacSignature).
+                        .requestMatchers(GET, "/whatsapp/webhook").permitAll()
+                        .requestMatchers(POST, "/whatsapp/webhook").permitAll()
+                        // SEC-YOCO-01 defence-in-depth: /finalise/raw is the ONLY Yoco webhook entry point.
+                        // Yoco cannot supply a Bearer token (server-to-server callback); HMAC validation
+                        // inside the handler is the security control. The public /finalise/json overload
+                        // has been removed (fix applied in YocoPaymentController.kt).
+                        .requestMatchers(POST, "/yoco/payment/finalise/raw").permitAll()
+                        // anyRequest() is kept as permitAll for now. Flipping to authenticated() would
+                        // break several currently-public routes that have not yet been enumerated and
+                        // explicitly permit-listed here: GET /store/**, GET /promotion/**, POST /user,
+                        // GET /user-config/**, GET /bank/config/**, and others. That full audit is tracked
+                        // as a follow-up task. The targeted matchers above close the critical PII/payment
+                        // holes without introducing regressions. (Correctness over completeness — pentest fix.)
                         .anyRequest().permitAll()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2
