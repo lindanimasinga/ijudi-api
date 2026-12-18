@@ -1,5 +1,327 @@
 # Changelog
 
+## [1.25.0] — 2026-12-15
+
+**Release type:** Minor Feature Release — PAYOUT-MERGE-01 (ADR-039) + EWALLET-HELP-01 Scope 1 (ADR-038).
+
+**Release gates:**
+- Code Review PASS on both features: EWALLET-HELP-01 merged to develop 0019838b; PAYOUT-MERGE-01 36e87fc7 merged to develop a3c6a1af.
+- Full reactor suite green on the release branch.
+- QA Gate 1 live UAT PASS on 2026-12-15, run 2, on an isolated-m2 build of a3c6a1af:
+  - real izinga-pay tip with Yoco test mode and a mock Yoco event;
+  - two failed payouts merged into the newest PENDING;
+  - next tip joined the survivor, and tip_message showed balance 40.00;
+  - paid result sent `driver_payout_completed_ewallet` with Meta 200.
+  - Run 1 was void because of stale ~/.m2 jars.
+- Meta template `driver_payout_completed_ewallet` is ACTIVE.
+- Release approved by Lindani Masinga 2026-12-15.
+
+**Not verified live:** idempotency of `POST /recon/admin/merge-pending-payouts`. It needs an ADMIN token that agents may not handle, so Lindani runs it after deploy.
+
+**Deployment sequence:** deploy the ijudi-api backend. The template's "Read More" button links to `https://earn.izinga.co.za/ewallet-help` (izinga-onboarding 1.33.0). The message is only sent when an FNB results upload marks an eWallet payout paid. Do not submit eWallet results until onboarding 1.33.0 is live.
+
+**Rollback:** redeploying 1.24.0 is only safe while NO payout has stage `MERGED`.
+- 1.24.0's `PayoutStage` enum has no `MERGED`. Loading such a document fails, which breaks the date-range admin payout lists (`GET /recon/payoutBundle`).
+- Once the merge endpoint has run, or any failed result has merged, roll forward with a fix instead of rolling back.
+- Survivors keep the merged orders either way, so no money is lost or duplicated.
+
+---
+
+**Branch:** `feature/payout-merge`
+
+**Summary:** PAYOUT-MERGE-01 — Merge duplicate PENDING payouts on failed FNB result (ADR-039).
+When an FNB CSV result marks a PROCESSING payout as `paid=false`, the failed payout is now
+merged into the newest existing PENDING payout for the same toId (if one exists), rather than
+being reverted to PENDING as a separate entry. The failed payout becomes `MERGED` (terminal stage)
+with `mergedIntoId` set. This prevents FNB CSV fragmentation (two rows for the same driver/shop)
+and eliminates `IncorrectResultSizeDataAccessException` in the generate methods. A one-off cleanup
+endpoint `POST /recon/admin/merge-pending-payouts` (ADMIN-only) is provided to merge any existing
+duplicate PENDING payouts in production.
+
+### Changes
+
+- **`izinga-recon` `Payout.kt`**: `PayoutStage` enum gains `MERGED` (terminal). `Payout` abstract
+  class gains `mergedIntoId: String? = null` (null for all non-MERGED payouts).
+- **`izinga-recon` `ReconServiceImpl.kt`**:
+  - `updatePayoutStatus` messenger/shop `paid=false` paths: query `findAllByToIdAndPayoutStage(toId, PENDING)`;
+    if survivor found, merge + mark MERGED; else revert to PENDING (ADR-028 path, unchanged).
+  - `generatePayoutForMessengerAndOrder` and `generatePayoutForShopAndOrder`: replaced
+    `findByToIdAndPayoutStage(id, PENDING)` with `findAllByToIdAndPayoutStage` to prevent
+    `IncorrectResultSizeDataAccessException` when duplicates exist; inline merge of extras.
+  - New private helpers `mergeMessengerPayoutIntoSurvivor` and `mergeShopPayoutIntoSurvivor`:
+    merge orders (deduplicated by id), tips (deduplicated by receiptId — guards `Tip.hashCode`
+    inconsistency), attemptCount, failureReason, emailSent, mobileNumber backfill.
+  - `mergePendingPayouts()`: scan all PENDING messenger and shop payouts, merge extras per toId
+    (absorbed-first save order — see ADR-039 D-04a); run repair pass to re-attach any orders/tips
+    missing from survivors due to crash-gap; return `MergePendingPayoutsResult` summary including
+    `messengerRepairsPerformed`, `shopRepairsPerformed`, and `orphanedMergedEntries`.
+  - Code-review fixes: save-order comments added at all 4 save sites; absorbed-first vs survivor-first
+    semantics formalized and tested (ADR-039 D-04a).
+- **`izinga-recon` `ReconService.kt`**: `MergePendingPayoutsResult`, `MergeEntry` data classes;
+  `mergePendingPayouts()` method added to interface.
+- **`izinga-recon` `ReconController.kt`**: `POST /recon/admin/merge-pending-payouts` endpoint
+  (ADMIN-only via `@PreAuthorize("hasRole('ADMIN')")`).
+- **`docs/adr/ADR-039-pending-payout-merge.md`**: Architecture decision record.
+- **Existing tests updated** for `findAllByToIdAndPayoutStage(PENDING)` signature in
+  `PayoutFailureStatusUpdateTest`, `PayoutCompletionNotificationTest`, `ReconServiceImplIdempotencyTest`,
+  `CrossStageGuardPayoutTest`.
+- **New test file** `PendingPayoutMergeTest.kt`: 14 test methods covering AC-08 through AC-22.
+
+**Go-live prerequisite:** run `POST /recon/admin/merge-pending-payouts` once immediately after
+deployment to consolidate any existing duplicate PENDING payouts in production.
+
+---
+
+**Branch:** `feature/ewallet-withdraw-help`
+
+**Summary:** EWALLET-HELP-01 Scope 1 — eWallet Payout Completion Notification. Adds a dedicated
+WhatsApp UTILITY template (`driver_payout_completed_ewallet`) for FNB eWallet payout recipients.
+Template body wording is Legal-approved (see `legal-review-ewallet-help-01.md`); two BODY TEXT
+params: `{{1}}` driver name, `{{2}}` amount. Static URL button "Read More" links to the
+iZinga-hosted help page `https://earn.izinga.co.za/ewallet-help`. The final approved template
+contains no fee or ATM-cost wording (Lindani, 2026-12-14). BODY component only in API call —
+no BUTTON component.
+
+**Go-live gate (met):** `driver_payout_completed_ewallet` is ACTIVE in Meta Business Manager
+(verified 2026-12-14). The non-2xx fallback to v2 remains as a safety net.
+
+### Changes
+
+- **`izinga-commons` `PayoutNotificationPort.kt`**: `notifyDriverPayoutCompleted` gains a required
+  fifth parameter `bankAccType: BankAccType` (ADR-038). No default value — explicit at every call
+  site.
+- **`izinga-messaging` `WhatsappNotificationService.java`**: `notifyDriverPayoutCompleted`
+  dispatches `driver_payout_completed_ewallet` (BODY-only, two TEXT params, NO BUTTON component)
+  when `bankAccType == EWALLET`. All other types dispatch `driver_payout_completed_v2` unchanged.
+  On non-2xx from the eWallet template, logs and falls back to v2. On `IOException`, logs and
+  returns without fallback (Meta may have already accepted — no duplicate guard needed).
+- **`izinga-recon` `ReconServiceImpl.kt`**: `updatePayoutStatus` call site passes
+  `bankAccType = payout.toType ?: BankAccType.CHEQUE` (null guard for legacy Mongo documents).
+- **`docs/adr/ADR-038-ewallet-payout-notification-dispatch.md`**: documents port change, dispatch
+  rule, fallback rule, IOException no-fallback rule, null-type fallback rule, and go-live gate.
+
+### Tests
+
+- **`izinga-messaging` `WhatsappNotificationServiceTest.java`**: all existing
+  `notifyDriverPayoutCompleted` calls updated with `BankAccType.CHEQUE` as 5th arg. New tests:
+  EWALLET dispatches ewallet template (BODY-only verified); CHEQUE and SAVINGS dispatch v2;
+  eWallet non-2xx falls back to v2; eWallet IOException no fallback; `BankAccType` import added.
+- **`izinga-recon` `PayoutCompletionNotificationTest.kt`**: all existing verify/every calls
+  updated with 5th param. New tests: EWALLET payout passes `BankAccType.EWALLET`; CHEQUE payout
+  passes `BankAccType.CHEQUE`; null `toType` passes `BankAccType.CHEQUE` (reflection to simulate
+  legacy Mongo document).
+
+## [1.24.0] — 2026-12-14
+
+**Branch:** `feature/email-optional-ewallet-guard`
+
+**Release gates:** Code Review PASS (re-review of 624e8e5c) · full unscoped `./mvnw clean test` BUILD SUCCESS on 624e8e5c (0 failures/errors) · QA live sign-off on local `uat` backend (REQ-01 + REQ-06, 11/11 eWallet cases) · izinga-onboarding 1.32.0 live first (2026-12-14) · **PayFast sandbox check (REQ-05) NOT run — Lindani approved release without it on 2026-12-14; watch no-email store checkouts after deploy** · Release approved by Lindani Masinga 2026-12-14.
+
+**Summary:** ONB-EWALLET-01b — Email Optional + eWallet Number Guard. Email address is now optional across all three profile types (user, ambassador, store): blank values are silently normalised to null instead of returning HTTP 400. EWALLET `accountId` is checked under Option A: a blank or unchanged value is accepted as sent, and a new or changed non-blank value must be a valid South African mobile number, which is normalised to `0XXXXXXXXX` (HTTP 400 otherwise). PayFast checkout omits `email_address` when the owner has no email (instead of incorrectly passing the owner ID). Email notification paths are hardened: payout sends are per-payout isolated with try/catch, and admin notification recipients are filtered by non-blank email before MailerSend is called.
+
+### Changes
+
+- **[REQ-01] `izinga-usermanagement` `UserProfileService.kt`**: `validateUserProfileForUpdate` and `validateUserProfileForCreate` now normalise blank `emailAddress` to null instead of returning 400. Email is no longer required.
+- **[REQ-01] `izinga-usermanagement` `UserController.kt`**: `AmbassadorAdminController.createAmbassador` normalises blank `emailAddress` to null before calling `profileService.create()`.
+- **[REQ-02] `izinga-ordermanager` `StoreService.java`**: `create()` and `update()` normalise blank `emailAddress` to null before persisting.
+- **[REQ-03] `izinga-recon` `DailyPayoutEmailNotificationService.kt`**: `sendPayoutEmail` now skips payouts with null/blank email at DEBUG level (without setting `emailSent = false` — the payout remains eligible for disbursement). Each individual send is wrapped in try/catch so a MailerSend failure on one payout does not abort the loop. `emailSent` is set to `true` only on actual send success. `updateBundle` is always called for both bundles.
+- **[REQ-04] `izinga-ordermanager` `EmailNotificationService.java`**: `notifyAdminNewOrder` and `notifyAdminOrderNotPaid` now filter ADMIN profiles to those with a non-blank email (`StringUtils.hasText`) and return early when the filtered list is empty, preventing null-recipient MailerSend calls.
+- **[REQ-05] `izinga-payfast` `PayFastCheckoutService.kt`**: `resolveOwnerEmail` now returns null when the owner profile has no email (never falls back to the owner UUID). `buildPayFastParams` omits `email_address` from the PayFast form when the resolved email is null/blank; the MD5 signature is then computed over the present parameters only, which is correct per PayFast's Scheme 1 checkout signature specification.
+- **[REQ-06] `izinga-usermanagement` `UserProfileService.kt`**: `validateBankForProfile` now validates `accountId` for EWALLET type using Option A rules (CEO decision 2026-12-13). Three rules applied in order: (1) blank/null/whitespace/`"- - -"` → ACCEPT, leave as sent, no normalisation; (2) unchanged from persisted (digit comparison) → ACCEPT without format validation — covers manager-approval path, T&C-acceptance PATCH, re-sends of existing value, and existing Mongo profiles with any accountId; (3) non-blank and new/changed → validate as SA mobile (`0XXXXXXXXX`, `+27XXXXXXXXX`, `27XXXXXXXXX`), normalise to `0XXXXXXXXX`, reject with HTTP 400 if invalid. The inner `update(profileId, profile)` overload is reworked to two-phase: fast-fail non-bank field checks first (no DB query), then load persisted once, then bank validation with persisted accountId for the unchanged-check. NOTE-01: Flutter `profile-view.dart` re-sends the `"- - -"` placeholder (deserialized from null by `profile.g.dart:12`); this is now accepted under Rule 1; follow-up tracked to have Flutter persist and re-send the actual stored value.
+
+### EWALLET clients — Option A (no hard release gate)
+
+**CEO decision 2026-12-13:** blank and null EWALLET accountIds are accepted by the backend. The original gate (waiting for furniture-delivery-app + Flutter patch) is removed. No client or data-cleanup gate; deploy after izinga-onboarding 1.32.0 (done).
+Blank EWALLET accounts are still excluded from the FNB payout CSV (since v1.23.1) — these drivers do not appear in disbursement runs until a valid accountId is supplied.
+
+| Client | Sends blank/null accountId? | Breaking under Option A? | Follow-up |
+|---|---|---|---|
+| izinga-onboarding user-update.component.ts (v1.31.x) | No — sends valid mobile | No | None |
+| izinga-onboarding user-management.component.ts (v1.31.x) | No | No | None |
+| izinga-onboarding pending-approvals.component.ts (v1.31.x) | No | No | None |
+| furniture-delivery-app user-profile.component.ts | YES — sends `""` | Not breaking under Option A | FE should collect payout mobile; not required before deploy |
+| ijudi Flutter register-view-model.dart | YES — sends `null` | Not breaking under Option A | Flutter register should prompt for payout mobile; not required before deploy |
+| ijudi Flutter profile-view.dart | YES — sends `"- - -"` placeholder | Not breaking under Option A | Flutter profile view should re-send actual stored value; not required before deploy. NOTE-01. |
+
+### Tests added
+
+- `UserProfileValidationTest.kt` (21 new test methods — 11 original + 10 Option A additions): update blank email → null (AC-01); create blank/null/valid email (AC-02/03); update valid email stored unchanged; EWALLET +27/27 prefix normalisation (AC-16/17); EWALLET 10-digit accepted (AC-15); EWALLET landline rejected (AC-18); Option A Rule 1: blank/null/whitespace/"- - -" accountId accepted on create and update (AC-19 revised); Option A Rule 2: unchanged invalid accountId accepted on update (AC-19b); manager-approval path accepted (AC-19b variant); Option A Rule 3: new valid value normalised; new invalid value rejected; changed valid to another valid normalised.
+- `DailyPayoutEmailNotificationServiceTest.kt` (8 new test methods — 7 original + 1 NOTE-02): null email skip; blank email skip; successful send → emailSent=true; MailerSend failure → emailSent=false, no crash; first failure does not block second payout; already-sent payouts skipped; updateBundle fires for both bundles even when empty; NOTE-02: all PENDING ambassador payouts saved regardless of approval status, userProfileRepo.findById never called.
+- `EmailNotificationServiceTest.java` (5 new test methods, JUnit 5 + Mockito): all admins blank → early return; all admins null → early return; notifyAdminOrderNotPaid blank → early return; no admins → no NPE; mixed null/valid → valid email(s) processed.
+- `StoreServiceEmailNormalizationTest.java` (6 new test methods, JUnit 5 + Mockito): create blank → null; create null → null (no NPE); create valid → unchanged; update blank → null; update null → null; update valid → unchanged.
+- `PayFastCheckoutServiceTest.kt` (4 new test methods, MockK): null email → email_address absent; blank email → email_address absent; profile not found → email_address absent (no UUID fallback); valid email → email_address present; signature valid in all cases.
+
+### Open items
+
+- **PayFast sandbox check — Lindani** (waived for release 2026-12-14): REQ-05 email-address omission is proven by unit tests against PayFast's documented Scheme 1 signature algorithm but has not been run against the PayFast sandbox. Monitor no-email store subscription checkouts after deploy; roll back if PayFast rejects them.
+- **furniture-delivery-app EWALLET follow-up** (non-blocking): FE should collect the driver's payout mobile number and populate `bank.accountId` explicitly. Not required before deploy under Option A.
+- **ijudi Flutter EWALLET follow-up** (non-blocking): registration flow should prompt for payout mobile number; `profile-view.dart` should persist and re-send the actual stored value instead of the `"- - -"` placeholder. Not required before deploy under Option A. See NOTE-01.
+- **izinga-onboarding v1.32.0 ship-first** (advisory): recommended to deploy before v1.24.0 as a co-ordinated rollout, but no longer a hard gate under Option A.
+
+---
+
+## [1.23.2] — 2026-12-12
+
+**Status:** Hotfix branch `hotfix/redact-outbound-http-logs` cut from `master` @ `1.23.1` tag on 2026-12-12.
+
+**Release type:** Security Hotfix (P0 — active credential exposure in production CloudWatch logs)
+
+**Summary:** Replaced the hand-written logging interceptors in `WhatsAppFactory` and `ZoomSMSFactory` with OkHttp's `HttpLoggingInterceptor` (Level.BODY) backed by a new shared `MaskingHttpLogger`. The Meta WhatsApp system-user bearer token was appearing in CloudWatch at INFO on every outbound WhatsApp send (hundreds of occurrences per day); the ZoomConnect API token and account email were logged in URL query parameters on every SMS send. Both are now masked. Sending behaviour and Retrofit response-body readability are unaffected.
+
+**CEO decision 2026-12-12:** Request and response bodies continue to be logged at INFO (no change in log verbosity). Phone numbers embedded in logged bodies are masked to their last 4 digits (e.g. `+27831234847` → `...4847`). wamid strings (Meta message IDs, base64-encoded) are not affected by phone masking.
+
+### Changes
+
+- [SECURITY] `WhatsAppFactory.java`: replaced hand-written logging interceptor and helpers (`headerAsString`, `requestAsString`, `responseAsString`) with `HttpLoggingInterceptor` at `Level.BODY`. Added `redactHeader` calls for `Authorization`, `Cookie`, `Set-Cookie`, `X-Auth-Token`, `X-Api-Key`, `Api-Key`, `Apikey`, `Token` — OkHttp replaces matched header values with `██`; header names remain visible. Logging interceptor is added AFTER the auth/host interceptor so it logs the final request (with the Authorization header present). Package-private `buildLoggingInterceptor(Logger)` factory method extracted for testability.
+- [SECURITY] `ZoomSMSFactory.java`: same replacement as above. The URL-rewriting interceptor still appends `token` and `email` params to the outbound URL; the logging interceptor (added after) sees those params in the URL, and `MaskingHttpLogger` replaces their values with `[REDACTED]` before writing to SLF4J. The actual HTTP request to ZoomConnect carries the original credentials.
+- [NEW] `izinga-messaging/.../logging/MaskingHttpLogger.java`: shared `HttpLoggingInterceptor.Logger` implementation used by both factories. Each log line is forwarded to SLF4J INFO after: (1) query-param redaction — values of `token`, `access_token`, `api_key`, `apikey`, `key`, `secret`, `password`, `email` replaced with `[REDACTED]`; (2) phone-number masking — runs of 9+ consecutive digits (optional leading `+`) replaced with `...` + last 4 digits. The logger is named after the calling factory class so existing log-filter configuration continues to work.
+
+### Tests added
+
+- `MaskingHttpLoggerTest.java` (17 tests): query-param redaction for all 8 sensitive param names and mixed-case; phone masking for `+27`-prefixed, `0`-prefixed, and 9-digit bare numbers; phone masking in a JSON body; no-op cases (short run, no digits, null); wamid guard; wa_id masked but wamid untouched; `log()` delegation to SLF4J at INFO.
+- `WhatsAppFactoryInterceptorTest.java` (2 tests, MockWebServer + ListAppender): (a) bearer token does not appear in any log event while MockWebServer confirms the outgoing request carries the full Authorization header; (b) wamid untouched and wa_id masked in logged response body.
+- `ZoomSMSFactoryInterceptorTest.java` (2 tests, MockWebServer + ListAppender): (a) token and email values do not appear in any log event while MockWebServer confirms the outgoing request URL carries the original query params; (b) phone in request body masked in logs but sent unchanged to server.
+- `izinga-messaging/pom.xml`: added `com.squareup.okhttp3:mockwebserver:4.12.0` (test scope).
+
+### Breaking changes
+
+None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. Log content is structurally the same as before (method, URL, headers, body) except that credential values and phone numbers are now masked.
+
+---
+
+## [1.23.1] — 2026-12-11
+
+**Status:** Hotfix branch `hotfix/fnb-payout-csv` cut from `master` @ `1.23.0` tag on 2026-12-11.
+
+**Release type:** Hotfix (P0 — production defect affecting every FNB payout CSV)
+
+**Summary:** Six defects fixed (four pre-existing, two in the original 1.23.1 scope). BUG-7 (commit `2bca9bb4`) introduced RFC 4180 double-quoting of every CSV field; FNB BInSol rejects quoted fields with error 1506 "Invalid Item Amount", so every payout CSV since v1.17.0 has been rejected. Separately, `updatePayoutStatus` used `findByToIdAndPayoutStage` (single-result, throws `IncorrectResultSizeDataAccessException` for a toId with two PROCESSING payouts) which silently aborted the upload loop, skipping downstream completion events and WhatsApp notifications. Additionally: the action date used `YYYY` (ISO week-based year) instead of `yyyy` (calendar year), causing dates 27–31 Dec to emit the following year; email notification columns wrote `yes` even with blank address, potentially charging FNB fees for empty notifications; payouts with blank account or branch code were included in the file (FNB rejects them); and field values containing non-ASCII characters (accented letters, emoji) were written verbatim into ASCII-only fields.
+
+### Changes
+
+- [FIX] `CsvWriter.kt`: removed RFC 4180 double-quoting from `csvAppend` (REQ-01 / AC-01). Fields are now written as plain unquoted text; embedded commas, double-quote characters, and CR/LF are stripped from field values; leading/trailing whitespace is trimmed. This directly unblocks FNB error 1506.
+- [FIX] `CsvWriter.kt`: amount formatted to exactly 2 decimal places via `BigDecimal.setScale(2, RoundingMode.HALF_UP).toPlainString()` — eliminates floating-point noise such as `35.300000000000004` (REQ-02 / AC-02).
+- [FIX] `CsvWriter.kt`: recipient name and own/recipient reference fields truncated to 20 characters (REQ-04 / AC-04).
+- [FIX] `CsvWriter.kt`: eWallet (type `S` and `D`) account numbers in international format (`+27XXXXXXXXX` or `27XXXXXXXXX`) normalised to local `0XXXXXXXXX`; type-1 (cheque/current) accounts matching a cellphone pattern produce a WARN log and are written as-is (REQ-05 / AC-05, AC-06). `resolveAccountNumber()` helper introduced; account numbers are never logged in full (payout id only).
+- [FIX] `CsvWriter.kt`: **action date year bug** — `DateTimeFormatter.ofPattern("dd-MM-YYYY")` used ISO week-based year (`YYYY`); on 2026-12-27..31 this emits `2027`, scheduling every payment one year late. Fixed to `dd-MM-yyyy` (calendar year). Date is derived using `ZoneId.of("Africa/Johannesburg")` (SA local time) rather than UTC, so midnight rollover at 22:00 UTC is handled correctly. A `Clock` parameter (default `Clock.systemDefaultZone()`) is injected for testability. (AC-date-01..04)
+- [FIX] `CsvWriter.kt`: **email notification columns** — previously wrote lowercase `yes` in EMAIL 1 NOTIFY even when `emailAddress` was null or blank, which FNB interprets as a notification request and charges fees. Now writes `Yes` + address (AN100) + subject (AN25) only when `emailAddress` is non-blank; otherwise all three email columns are empty. Subject is truncated to 25 chars, address to 100 chars. (AC-email-01..04)
+- [FIX] `CsvWriter.kt`: **character safety** — after comma/quote/CR/LF stripping, the sanitisation pipeline now applies Unicode NFD normalisation (decomposes accented chars into base + combining marks), then filters to printable ASCII only (code points 0x20–0x7E). Control characters, non-ASCII characters, combining marks, and emoji are all stripped. Example: `é` → `e`, `ë` → `e`, `😀` → (dropped). (AC-char-01..03)
+- [FIX] `CsvReconController.kt`: partitioning of payouts for CSV export consolidated into a single internal `partitionWritable()` function used by all 4 endpoints (no duplicated 8-line blocks). Excludes: `total <= 0` (stays PENDING, INFO logged), blank/whitespace `toAccountNumber` (stays PENDING, WARN per payout using payout id only — no account number logged), blank/whitespace `toBranchCode` for non-eWallet types (same). Type S/D rows with blank branch are NOT excluded — see branch override fix below. (REQ-03 / AC-03, AC-account)
+- [FIX] `CsvWriter.kt` + `CsvReconController.kt`: **eWallet and Send Money branch code override** — FNB SA CSV Import Guide mandates branch code 250655 (FNB Universal Branch Code) for all type-S (eWallet) and type-D (Send Money) recipients. Production files contained type-S rows with branches 226022 and 220226. `resolveBranchCode()` helper introduced: for S/D type codes, always writes 250655 regardless of stored value; logs WARN with payout id only when stored value differs (no account or branch values logged). `partitionWritable()` updated: blank branch no longer excludes S/D rows (branch is fixed at write time). Other account types are unchanged. (REQ-branch)
+- [FIX] `ReconServiceImpl.kt`: `updatePayoutStatus` SHOP and MESSENGER handlers switched from `findByToIdAndPayoutStage` (single-result) to `findAllByToIdAndPayoutStage` (list); when >1 PROCESSING payout is found for the same toId, all are updated and a WARN is logged — no `IncorrectResultSizeDataAccessException` (REQ-06 / AC-07).
+- [FIX] `ReconServiceImpl.kt`: per-result and per-payout `try/catch` added so a save failure on one row does not abort the remaining rows; completion events and WhatsApp notifications fire for all successfully updated payouts (REQ-07 / AC-08).
+
+### Tests added
+
+- `CsvWriterQuotingTest.kt`: 9 tests verifying REQ-01 unquoted sanitisation behaviour (rewritten from BUG-7 version).
+- `CsvWriterFnbFormatTest.kt`: 11 tests covering AC-01..AC-06 and the golden CSV structure (no double-quote, 3 FNB header rows, column header, 2dp amount precision, truncation, eWallet normalisation, type-1 WARN).
+- `CsvWriterDateEmailCharTest.kt`: 12 tests — AC-date-01..04 (SAST date, week-year regression guard), AC-email-01..04 (blank/non-blank address, address/subject truncation), AC-char-01..03 (accented char, emoji, control char).
+- `PartitionWritableTest.kt`: 8 tests — zero/negative total excluded, blank account excluded, whitespace account excluded, blank branch code (non-eWallet) excluded, valid included, mixed partition, **type-S eWallet with blank branch included** (branch override applies).
+- `CsvWriterBranchCodeTest.kt`: 4 tests — AC-branch-01 type-S with stored branch 226022 overridden to 250655 (WARN path); AC-branch-01b type-S already 250655 unchanged; AC-branch-02 type-D (mockk proxy) with blank branch overridden to 250655; AC-branch-03 type-2 savings with branch 470010 unchanged.
+- `UpdatePayoutStatusFindAllTest.kt`: 5 tests covering AC-07 (2 PROCESSING payouts for same toId → both updated, no exception) and AC-08 (save/findAll exception on 1 of 10 rows → 9 remaining rows still processed, 9 events fired).
+- `PayoutFailureStatusUpdateTest.kt`, `PayoutCompletionNotificationTest.kt`, `ReconServiceImplTest.kt`, `ReferralPartnerPayoutStatusSyncTest.kt`: all PROCESSING-stage mock setups migrated from `findByToIdAndPayoutStage` → `findAllByToIdAndPayoutStage` returning lists.
+
+### Breaking changes
+
+None. All existing API endpoints, URL paths, HTTP methods, enum values, and JSON shapes are unchanged. The CSV output format changes are intentional (revert a regression and add missing FNB-required behaviour) and are required for FNB BInSol compatibility.
+
+### Trade-off (AC-10)
+
+A field value that contains a comma (e.g. a store name "Food & Co, Durban") will have its comma stripped rather than quoted. This is the correct behaviour for FNB BInSol compatibility; RFC 4180 quoting is not supported by the FNB format.
+
+### Note — trailing-comma layout
+
+Each data row in the generated CSV ends with a trailing comma after the final field (produced by `csvAppend`). Pre-1.17.0 files accepted by FNB also had this layout. The column count is unchanged.
+
+---
+
+## [1.23.0] — 2026-12-11
+
+**Status:** Release branch `release/1.23.0` cut from `develop` @ `336262f5` on 2026-12-11.
+
+**Release type:** Feature (P2 — new functionality, additive only)
+
+**Summary:** New MCP tool `send_profile_link_notification` (PR #172). When a WhatsApp contact asks to change their profile, view payouts or view their iZinga card, the agent calls the tool and the backend sends the caller a Meta template button to their own dashboard: drivers / Driver Managers → driver.izinga.co.za, ambassadors → ambassador.izinga.co.za, Trolley Assistants and everyone else → earn.izinga.co.za.
+
+**Gates:** Code Review: PASS (iZinga Code Reviewer, 11 Dec 2026 — 966/0/0/4 ordermanager). Security design review: APPROVED WITH CONDITIONS, conditions C-02…C-06 implemented. Full unscoped `./mvnw clean test` on `c5f9dc5e`: BUILD SUCCESS, 0 failures, 0 errors in every module. Local UAT check: tool listed (20 tools), tokenless call refused with nothing sent. Meta templates `izinga_driver_profile_link`, `izinga_ambassador_profile_link`, `izinga_earn_profile_link` approved (Utility, English). Release authorised by Lindani Masinga in chat, 11 Dec 2026 ("release"). Live WhatsApp send test to follow after deploy.
+
+### Changes
+
+- [FIX] `sendProfileLink()` checks `response.isSuccessful()` — a Meta 4xx/5xx is now FAILED (not SENT); successful sends log at INFO with template, last-4 and Meta message id; cooldown hits log at INFO; no phone number or cooldown key in any log line (C-04). (commit `c5f9dc5e`)
+- [FIX] A failed send releases the cooldown so the caller can retry immediately (NOTE-01). (commit `0021bb03`)
+- [IMPROVED] `driver_support` seed prompt (new environments only): per-result replies for Sent / COOLDOWN / PROFILE_NOT_FOUND / SEND_FAILED; plain dashboard link only on SEND_FAILED. (commit `0021bb03`)
+
+- [NEW] `feat(mcp)`: `send_profile_link_notification` MCP tool — sends the WhatsApp caller a Meta template button linking to their iZinga profile, payout balance, and iZinga card. Takes zero agent-supplied input; the backend resolves the caller's profile from the JWT phone and routes to the correct template (`izinga_driver_profile_link`, `izinga_ambassador_profile_link`, or `izinga_earn_profile_link`) based on `ProfileRoles`. Feature branch `feature/mcp-profile-link-notification`.
+- [IMPROVED] `WhatsappNotificationService.sendProfileLink()` — ADR-028-compatible cooldown (default 10 min, configurable via `mcp.profile.link.cooldown.millis`), tri-state `ProfileLinkOutcome` enum (SENT / COOLDOWN / FAILED).
+- [IMPROVED] `McpCaller.resolveCallerProfile()` — returns full `UserProfile` using the same three-prefix loop as `resolveUserId()` (C-02 tie-break: first prefix wins).
+- [IMPROVED] `NotificationMcpController` now carries static constants for the three profile-link templates and `TROLLEY_ASSISTANT_KEYS` (C-03). The null-audience gate (SEC-MCP-01) is enforced before any profile lookup.
+- [IMPROVED] `AiAgentConfigInitializer` seed prompt for `driver_support` updated with profile-link section (new environments only).
+- [DOCS] `ADR-029-amendment-01-profile-link-notification.md` added.
+- MCP tool count: 19 → **20**. `EXPECTED_TOOL_COUNT`, golden snapshot, and `McpArchitectureTest` updated. `McpAccessMatrixTest` has 6 new rows for the new tool.
+
+### Breaking changes
+
+None. All existing endpoints, enums, and contracts unchanged.
+
+---
+
+## [1.22.0] — 2026-12-11
+
+**Status:** Release branch `release/1.22.0` cut from `develop` @ `0241b290` on 2026-12-11.
+
+**Release type:** Feature (P2 — new functionality)
+
+**Summary:** Replaces the QR card artwork in the admin card generator with Lindani's chosen D1 (dark) and D5 (light) brand designs. No API, endpoint, parameter, or contract change.
+
+### Changes
+
+- [NEW] `feat(qrcode)`: D1 dark card theme — dark background, iZinga purple brand strip, Catamaran + JetBrains Mono typography, official iZinga logo (white), trust line "Secure card payment via iZinga Pay", default heading "SCAN TO PAY". (commit `64b8c443`, PR #171)
+- [NEW] `feat(qrcode)`: D5 light card theme — light background, purple brand strip, same typography and logo (dark), no trust line, default heading "SCAN TO PAY". (commit `64b8c443`, PR #171)
+- [IMPROVED] Bundled OFL-licensed fonts: Catamaran ExtraBold + Regular, JetBrains Mono Bold. No external font dependency at runtime.
+- [IMPROVED] Official iZinga logo files (`izinga-logo-white.png`) added to `izinga-qrcode-generator` resources; no recolouring applied.
+- [IMPROVED] `QRCodeServiceTest.kt` extended with 21 pixel-level tests covering D1 and D5 heading, trust line (D1 only), logo placement, and QR decode integrity. Module total: 29/29 tests.
+- [IMPROVED] Feature brief `QR-CARD-01-d1-d5-brand-designs.md` added to `docs/feature-briefs/`.
+- [IMPROVED] `docs(qrcode)`: final design decisions confirmed in brief and test header comments (commit `1d16b252`).
+
+### Breaking changes
+
+None. `CardTheme` enum values (`DARK`, `LIGHT`, `DEFAULT`), `GET /generateQRCodes` and `GET /v2/generateQRCodes` parameter names, the 638×1011 PNG output dimensions, zip file naming, ADMIN-only gate, and all JWT/auth token structures are unchanged.
+
+### Not in this release
+
+- PR #169 `bugfix/sec-linkcode-auth` (SEC-LC-01): excluded, in a separate worktree.
+- Tiered pricing on the welcome page (coming-soon state): separate release.
+- Bootstrap 4/5 utility shim for `izinga-onboarding`: separate release.
+
+### Deployment sequence
+
+1. `ijudi-api` only. No frontend deploy required for this change.
+2. Deploy = push `master` after `git flow release finish`, which triggers `.github/workflows/aws-ecr-push.yml`: build (JDK 17) + tests, ECR push (af-south-1), ECS rolling deploy.
+3. Preferred window: 05:00–07:00 SAST.
+
+### Rollback steps
+
+1. ECS rolling deploy of the previous image tagged for `1.21.0` (commit `81c130b7`) in the `ijudi-api-service` service on the `ijudi-api` cluster (af-south-1). Card artwork reverts to 1.21.0 rendering.
+2. No database migrations in this release — rollback is clean with no data-recovery concern.
+3. Notify Lindani Masinga immediately with reason for rollback.
+
+### Smoke test plan
+
+1. `GET /generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms ADMIN-only gate remains live.
+2. `GET /v2/generateQRCodes?batchSize=1` with no `Authorization` header → **HTTP 401**. Confirms v2 endpoint also still gated.
+3. `GET /linkCode/ZZZZZ` with no auth header → **HTTP 200**. Confirms `/linkCode` remains public.
+4. Any public GET (e.g. `/v2/store?longitude=28&latitude=-26&range=5`) → **HTTP 200**. Confirms general API health after deploy.
+5. ADMIN generates one DARK card from `/admin/cards`: confirm iZinga logo appears, heading reads "SCAN TO PAY", trust line reads "Secure card payment via iZinga Pay", and the QR code scans to the expected URL.
+6. ADMIN generates one LIGHT card from `/admin/cards`: confirm iZinga logo appears, heading reads "SCAN TO PAY", no trust line is printed, and the QR code scans to the expected URL.
+
+### Post-deployment monitoring
+
+- **15 min**: Confirm `/generateQRCodes` still returns 401 for unauthenticated requests (smoke check 1); verify no 500-errors in ECS logs.
+- **1 hour**: Confirm no regression in order placement, driver payout notifications, or user profile updates.
+- **24 hours**: Growth & Analytics to watch for anomalies in order volume, sign-ups, or errors following the deploy.
+
+---
+
 ## [1.21.0] — 2026-12-10
 
 **Status:** Release branch `release/1.21.0` cut from `develop` @ `37cab994` on 2026-12-10. Pending merge to `master`.

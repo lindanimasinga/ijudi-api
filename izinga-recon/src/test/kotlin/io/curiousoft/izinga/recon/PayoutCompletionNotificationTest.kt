@@ -85,9 +85,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Sipho Dlamini", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -104,7 +104,8 @@ class PayoutCompletionNotificationTest {
                 mobileNumber = mobile,
                 driverName = "Sipho Dlamini",
                 amountPaid = any(),
-                recipientId = payoutId
+                recipientId = payoutId,
+                bankAccType = BankAccType.CHEQUE
             )
         }
     }
@@ -123,9 +124,10 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Thabo Nkosi", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -137,7 +139,7 @@ class PayoutCompletionNotificationTest {
         )
         sut.updatePayoutStatus(bundleResults)
 
-        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any()) }
+        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any(), any()) }
     }
 
     /**
@@ -154,9 +156,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Lungelo Mthembu", null, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -168,7 +170,7 @@ class PayoutCompletionNotificationTest {
         )
         sut.updatePayoutStatus(bundleResults)
 
-        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any()) }
+        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any(), any()) }
     }
 
     /**
@@ -183,9 +185,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeShopPayout(payoutId, shopId, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(shopId, PayoutStage.PROCESSING) } returns payout
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(shopId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { shopPayoutRepository.save(any()) } returnsArgument 0
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -197,7 +199,7 @@ class PayoutCompletionNotificationTest {
         )
         sut.updatePayoutStatus(bundleResults)
 
-        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any()) }
+        verify(exactly = 0) { payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any(), any()) }
     }
 
     /**
@@ -214,9 +216,9 @@ class PayoutCompletionNotificationTest {
         val payout = makeMessengerPayout(payoutId, messengerId, "Driver Name", mobile, mutableSetOf(order))
         payout.payoutStage = PayoutStage.PROCESSING
 
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns payout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { messengerPayoutRepository.save(any()) } returnsArgument 0
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
 
@@ -229,7 +231,7 @@ class PayoutCompletionNotificationTest {
 
         val recipientIdSlot = slot<String>()
         every {
-            payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), capture(recipientIdSlot))
+            payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), capture(recipientIdSlot), any())
         } just runs
 
         sut.updatePayoutStatus(bundleResults)
@@ -254,7 +256,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-006") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -281,7 +283,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-007") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns existingPayout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -308,7 +310,7 @@ class PayoutCompletionNotificationTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, "order-008") } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns existingPayout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } returnsArgument 0
 
@@ -316,6 +318,125 @@ class PayoutCompletionNotificationTest {
 
         // Pre-FEAT-001 payout is backfilled with the profile's mobileNumber
         assertEquals(profileMobile, savedSlot.captured.mobileNumber)
+    }
+
+    // ── ADR-038 / EWALLET-HELP-01: bankAccType routing ───────────────────────
+
+    /**
+     * ADR-038: When a MESSENGER payout has toType=EWALLET, bankAccType=EWALLET is passed to
+     * notifyDriverPayoutCompleted so the eWallet template is dispatched.
+     */
+    @Test
+    fun `ADR-038 ewallet payout passes BankAccType EWALLET to notification port`() {
+        val messengerId = "messenger-ew01"
+        val payoutId = "PAYID-EW01"
+        val mobile = "+27831112222"
+
+        val order = makeMessengerOrder("order-ew01", messengerId)
+        val payout = makeMessengerPayoutWithBankType(payoutId, messengerId, "Sipho Dlamini", mobile, BankAccType.EWALLET, mutableSetOf(order))
+        payout.payoutStage = PayoutStage.PROCESSING
+
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
+        every { messengerPayoutRepository.save(any()) } returnsArgument 0
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+
+        val bundleResults = PayoutBundleResults(
+            bundleId = "bundle-ew01",
+            payoutItemResults = listOf(
+                PayoutItemResults(toId = messengerId, paid = true, type = PayoutType.MESSENGER)
+            )
+        )
+        sut.updatePayoutStatus(bundleResults)
+
+        verify(exactly = 1) {
+            payoutNotificationPort.notifyDriverPayoutCompleted(
+                mobileNumber = mobile,
+                driverName = "Sipho Dlamini",
+                amountPaid = any(),
+                recipientId = payoutId,
+                bankAccType = BankAccType.EWALLET
+            )
+        }
+    }
+
+    /**
+     * ADR-038: When a MESSENGER payout has toType=CHEQUE, bankAccType=CHEQUE is passed — v2 path.
+     */
+    @Test
+    fun `ADR-038 cheque payout passes BankAccType CHEQUE to notification port`() {
+        val messengerId = "messenger-ew02"
+        val payoutId = "PAYID-EW02"
+        val mobile = "+27831113333"
+
+        val order = makeMessengerOrder("order-ew02", messengerId)
+        val payout = makeMessengerPayoutWithBankType(payoutId, messengerId, "Thabo Nkosi", mobile, BankAccType.CHEQUE, mutableSetOf(order))
+        payout.payoutStage = PayoutStage.PROCESSING
+
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
+        every { messengerPayoutRepository.save(any()) } returnsArgument 0
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+
+        val bundleResults = PayoutBundleResults(
+            bundleId = "bundle-ew02",
+            payoutItemResults = listOf(
+                PayoutItemResults(toId = messengerId, paid = true, type = PayoutType.MESSENGER)
+            )
+        )
+        sut.updatePayoutStatus(bundleResults)
+
+        verify(exactly = 1) {
+            payoutNotificationPort.notifyDriverPayoutCompleted(
+                mobileNumber = mobile,
+                driverName = "Thabo Nkosi",
+                amountPaid = any(),
+                recipientId = payoutId,
+                bankAccType = BankAccType.CHEQUE
+            )
+        }
+    }
+
+    /**
+     * ADR-038 null-rule: When payout.toType is null (legacy Mongo document deserialized before the
+     * BankAccType field existed), the call site must fall back to BankAccType.CHEQUE.
+     * This keeps legacy payouts routing to the v2 template, never the eWallet template.
+     */
+    @Test
+    fun `ADR-038 null toType falls back to BankAccType CHEQUE for notification port`() {
+        val messengerId = "messenger-ew03"
+        val payoutId = "PAYID-EW03"
+        val mobile = "+27831114444"
+
+        val order = makeMessengerOrder("order-ew03", messengerId)
+        // toType = null — simulates a legacy Mongo document
+        val payout = makeMessengerPayoutWithBankType(payoutId, messengerId, "Lungelo Mthembu", mobile, null, mutableSetOf(order))
+        payout.payoutStage = PayoutStage.PROCESSING
+
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PROCESSING) } returns listOf(payout)
+        every { messengerPayoutRepository.save(any()) } returnsArgument 0
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+
+        val bundleResults = PayoutBundleResults(
+            bundleId = "bundle-ew03",
+            payoutItemResults = listOf(
+                PayoutItemResults(toId = messengerId, paid = true, type = PayoutType.MESSENGER)
+            )
+        )
+
+        val bankAccTypeSlot = slot<BankAccType>()
+        every {
+            payoutNotificationPort.notifyDriverPayoutCompleted(any(), any(), any(), any(), capture(bankAccTypeSlot))
+        } just runs
+
+        sut.updatePayoutStatus(bundleResults)
+
+        // null toType → CHEQUE fallback (not EWALLET)
+        assertEquals(BankAccType.CHEQUE, bankAccTypeSlot.captured)
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -393,6 +514,50 @@ class PayoutCompletionNotificationTest {
             it.bank = bank
             it.emailAddress = "messenger@test.com"
         }
+    }
+
+    /**
+     * Like [makeMessengerPayout] but accepts a nullable [bankAccType] to simulate legacy Mongo
+     * documents where toType may not be present. When null is passed the field is forced to null
+     * via reflection to replicate what a Mongo deserialization of a legacy document would produce
+     * (the field is `BankAccType` non-null in the data class but Mongo can still deserialize null).
+     */
+    private fun makeMessengerPayoutWithBankType(
+        payoutId: String,
+        messengerId: String,
+        name: String,
+        mobile: String?,
+        bankAccType: BankAccType?,
+        orders: MutableSet<Order>
+    ): MessengerPayout {
+        val shippingData = ShippingData().apply { deliveryFee = 60.0 }
+        orders.forEach { it.shippingData = shippingData }
+        // Construct with a valid non-null type first; null will be forced via reflection below.
+        val constructionType = bankAccType ?: BankAccType.CHEQUE
+        val payout = MessengerPayout(
+            toId = messengerId,
+            toName = name,
+            toBankName = "FNB",
+            toType = constructionType,
+            toAccountNumber = "9876543210",
+            orders = orders,
+            toBranchCode = "250655",
+            fromReference = "fromRef",
+            toReference = "toRef",
+            emailNotify = "",
+            emailAddress = "driver@test.com",
+            emailSubject = "iZinga pay"
+        ).also {
+            it.id = payoutId
+            it.mobileNumber = mobile
+        }
+        // Force toType null to simulate legacy Mongo document (non-null field absent in BSON).
+        if (bankAccType == null) {
+            val field = payout.javaClass.superclass.getDeclaredField("toType")
+            field.isAccessible = true
+            field.set(payout, null)
+        }
+        return payout
     }
 
     private fun makeBusinessHours(): ArrayList<BusinessHours> {

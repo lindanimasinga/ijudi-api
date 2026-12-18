@@ -1,6 +1,7 @@
 package io.curiousoft.izinga.messaging.whatsapp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.curiousoft.izinga.commons.model.BankAccType;
 import io.curiousoft.izinga.commons.model.Order;
 import io.curiousoft.izinga.commons.model.ProfileRoles;
 import io.curiousoft.izinga.commons.model.UserProfile;
@@ -588,11 +589,11 @@ class WhatsappNotificationServiceTest {
     @Test
     void notifyDriverPayoutCompleted_blankMobile_returnsWithoutSending() {
         // Branch 1a: blank string — guard fires, early return, no outbound call
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001", BankAccType.CHEQUE));
         verify(whatsAppService, never()).sendMessage(anyString(), any());
 
         // Branch 1b: null — NPE caught inside try/catch (after blank guard check), no outbound call
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(null, "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(null, "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-001", BankAccType.CHEQUE));
         verify(whatsAppService, never()).sendMessage(anyString(), any());
     }
 
@@ -600,7 +601,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_validMobile_postsTemplateWithNameAndAmount() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0821234567", "Sipho Dlamini", java.math.BigDecimal.valueOf(103.50), "payout-p1");
+        service.notifyDriverPayoutCompleted("0821234567", "Sipho Dlamini", java.math.BigDecimal.valueOf(103.50), "payout-p1", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(eq("testPhoneId"), captor.capture());
@@ -625,7 +626,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_normalizesZeroPrefixMobileNumber() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0829991234", "Driver", java.math.BigDecimal.valueOf(50.00), "payout-p2");
+        service.notifyDriverPayoutCompleted("0829991234", "Driver", java.math.BigDecimal.valueOf(50.00), "payout-p2", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -636,7 +637,7 @@ class WhatsappNotificationServiceTest {
     void notifyDriverPayoutCompleted_fallbackDriverName_whenNameIsBlankOrNull() throws java.io.IOException {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        service.notifyDriverPayoutCompleted("0821234567", "", java.math.BigDecimal.valueOf(75.00), "payout-p3");
+        service.notifyDriverPayoutCompleted("0821234567", "", java.math.BigDecimal.valueOf(75.00), "payout-p3", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -649,7 +650,7 @@ class WhatsappNotificationServiceTest {
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
         // Integer amount should be formatted with .00
-        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(200), "payout-p4");
+        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(200), "payout-p4", BankAccType.CHEQUE);
 
         ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
         verify(whatsAppService).sendMessage(anyString(), captor.capture());
@@ -660,7 +661,7 @@ class WhatsappNotificationServiceTest {
     @Test
     void notifyDriverPayoutCompleted_senderThrows_doesNotRethrow() {
         when(whatsAppService.sendMessage(anyString(), any())).thenThrow(new RuntimeException("simulated network error"));
-        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p5"));
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p5", BankAccType.CHEQUE));
     }
 
     @Test
@@ -675,7 +676,7 @@ class WhatsappNotificationServiceTest {
         when(cooldownRepo.findById("payout-p6:DRIVER_PAYOUT_COMPLETED"))
                 .thenReturn(Optional.of(freshRecord));
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p6");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p6", BankAccType.CHEQUE);
 
         // Notification must NOT be sent
         verify(whatsAppService, never()).sendMessage(anyString(), any());
@@ -688,7 +689,7 @@ class WhatsappNotificationServiceTest {
                 .thenReturn(new PayoutNotificationCooldown("payout-p7:DRIVER_PAYOUT_COMPLETED", new Date()));
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p7");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p7", BankAccType.CHEQUE);
 
         verify(cooldownRepo).insert(any(PayoutNotificationCooldown.class));
         verify(whatsAppService).sendMessage(anyString(), any());
@@ -701,8 +702,8 @@ class WhatsappNotificationServiceTest {
                 .thenReturn(new PayoutNotificationCooldown("", new Date()));
         when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
 
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p8a");
-        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(75.00), "payout-p8b");
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p8a", BankAccType.CHEQUE);
+        serviceWithCooldown.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(75.00), "payout-p8b", BankAccType.CHEQUE);
 
         // Both notifications sent — per-payout cooldown key means same driver gets both
         verify(whatsAppService, times(2)).sendMessage(anyString(), any());
@@ -718,10 +719,397 @@ class WhatsappNotificationServiceTest {
         when(callMock.execute()).thenReturn(Response.error(400, errorBody));
 
         assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
-                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p9"));
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-p9", BankAccType.CHEQUE));
 
         // The send was still attempted and execute() was called
         verify(whatsAppService).sendMessage(anyString(), any());
         verify(callMock).execute();
+    }
+
+    // ==================================================================================
+    // normalizePhoneForCooldownKey (C-04 / C-05)
+    // ==================================================================================
+
+    @Test
+    void normalizePhoneForCooldownKey_null_returnsEmptyString() {
+        assertEquals("", WhatsappNotificationService.normalizePhoneForCooldownKey(null));
+    }
+
+    @Test
+    void normalizePhoneForCooldownKey_e164_returnsLast9Digits() {
+        assertEquals("821234567", WhatsappNotificationService.normalizePhoneForCooldownKey("+27821234567"));
+    }
+
+    @Test
+    void normalizePhoneForCooldownKey_localPrefix_returnsLast9Digits() {
+        assertEquals("821234567", WhatsappNotificationService.normalizePhoneForCooldownKey("0821234567"));
+    }
+
+    @Test
+    void normalizePhoneForCooldownKey_27Prefix_returnsLast9Digits() {
+        assertEquals("821234567", WhatsappNotificationService.normalizePhoneForCooldownKey("27821234567"));
+    }
+
+    @Test
+    void normalizePhoneForCooldownKey_lessThan9Digits_returnsAll() {
+        // Short input: 8 digits → returns all 8
+        assertEquals("12345678", WhatsappNotificationService.normalizePhoneForCooldownKey("12345678"));
+    }
+
+    @Test
+    void normalizePhoneForCooldownKey_mixedNonDigits_stripsAndTakesLast9() {
+        assertEquals("821234567", WhatsappNotificationService.normalizePhoneForCooldownKey("+27-82-123-4567"));
+    }
+
+    // ==================================================================================
+    // sendProfileLink (C-05 / ADR-029 amendment)
+    // ==================================================================================
+
+    @Test
+    void sendProfileLink_nullCooldownRepo_cooldownAcquiredAlways_andSends() throws IOException {
+        // service (null cooldownRepo) → acquireCooldown is a no-op → SENT
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        WhatsappNotificationService.ProfileLinkOutcome result = service.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, result);
+        verify(whatsAppService).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void sendProfileLink_cooldownRepoWired_insertSucceeds_returnsSent() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, result);
+        verify(whatsAppService).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void sendProfileLink_cooldownActive_returnsCooldown() {
+        // Insert throws DuplicateKeyException AND the found record is fresh (< window)
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenThrow(new DuplicateKeyException("dup"));
+        var freshRecord = new PayoutNotificationCooldown(
+                "PROFILE_LINK:821234567",
+                new Date(System.currentTimeMillis() - 60_000L) // 1 min ago — fresh within 10-min window
+        );
+        when(cooldownRepo.findById("PROFILE_LINK:821234567")).thenReturn(Optional.of(freshRecord));
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.COOLDOWN, result);
+        verify(whatsAppService, never()).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void sendProfileLink_whatsappSendThrows_returnsFailed_andReleasesCooldown() throws IOException {
+        // NOTE-01: on send failure the cooldown entry must be deleted so the caller can retry.
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        // Use doThrow to avoid calling the checked-exception method during stub setup
+        doThrow(new IOException("network timeout")).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, result);
+        // NOTE-01: cooldown must be released (deleted) so the caller can retry immediately.
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+    }
+
+    /**
+     * NOTE-01: after a failed send (cooldown released), a second call must attempt the send again
+     * rather than returning COOLDOWN.
+     */
+    @Test
+    void sendProfileLink_failedSend_secondCallAttemptsSendAgain() throws IOException {
+        // First insert succeeds → cooldown acquired; execute() throws → cooldown deleted
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        // Use doThrow to safely stub a checked-exception method
+        doThrow(new IOException("first attempt fails")).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome first = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, first);
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+
+        // Second call: insert succeeds again (cooldown was released) → execute() succeeds → SENT
+        // Use doReturn to safely re-stub after a doThrow
+        doReturn(Response.success(new WhatsappTemplateResponse())).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome second = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, second);
+        // insert called twice (once per attempt)
+        verify(cooldownRepo, times(2)).insert(any(PayoutNotificationCooldown.class));
+    }
+
+    /**
+     * NOTE-01: after a successful send, the cooldown entry is kept — a second call within the
+     * window must return COOLDOWN (no double-send).
+     */
+    @Test
+    void sendProfileLink_successfulSend_secondCallReturnsCooldown() throws IOException {
+        // First call: insert succeeds → send succeeds → SENT; cooldown kept
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        WhatsappNotificationService.ProfileLinkOutcome first = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, first);
+        verify(cooldownRepo, never()).deleteById(anyString());
+
+        // Second call: insert throws DuplicateKeyException AND found record is fresh → COOLDOWN
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenThrow(new DuplicateKeyException("dup"));
+        var freshRecord = new PayoutNotificationCooldown(
+                "PROFILE_LINK:821234567",
+                new Date(System.currentTimeMillis() - 30_000L) // 30s ago — well within 10-min window
+        );
+        when(cooldownRepo.findById("PROFILE_LINK:821234567")).thenReturn(Optional.of(freshRecord));
+
+        WhatsappNotificationService.ProfileLinkOutcome second = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.COOLDOWN, second);
+        // WhatsApp service called only once — the second request was suppressed
+        verify(whatsAppService, times(1)).sendMessage(anyString(), any());
+    }
+
+    @Test
+    void sendProfileLink_senderResolverUsesAudienceAndStoreId() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.STORE, "store-99", 600_000L);
+
+        verify(senderResolver).resolve(Audience.STORE, "store-99");
+    }
+
+    // ==================================================================================
+    // sendProfileLink — HTTP response checking (BUG: Retrofit execute() silent on 4xx/5xx)
+    // ==================================================================================
+
+    /**
+     * Meta returns HTTP 400 (wrong template name, language, number not on WhatsApp, etc.).
+     * The method must return FAILED and release the cooldown so the caller can retry immediately.
+     */
+    @Test
+    void sendProfileLink_meta400Response_returnsFailed_andReleasesCooldown() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        var errorBody = ResponseBody.create(MediaType.parse("application/json"),
+                "{\"error\":{\"message\":\"Template not found\",\"code\":132001}}");
+        doReturn(Response.error(400, errorBody)).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, result);
+        // Cooldown must be released so the caller can retry
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+    }
+
+    /**
+     * After a Meta 400 (cooldown released), a second call must attempt the send again —
+     * not return COOLDOWN.
+     */
+    @Test
+    void sendProfileLink_meta400_secondCallAttemptsSendAgain() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        var errorBody = ResponseBody.create(MediaType.parse("application/json"), "{\"error\":{\"code\":132001}}");
+        doReturn(Response.error(400, errorBody)).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome first = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.FAILED, first);
+        verify(cooldownRepo).deleteById("PROFILE_LINK:821234567");
+
+        // Second call: insert succeeds again (cooldown was released) → 200 → SENT
+        var body = new WhatsappTemplateResponse();
+        body.setMessages(java.util.List.of(new WhatsappTemplateResponse.Message("wamid.ABC123")));
+        doReturn(Response.success(body)).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome second = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, second);
+        // insert was called twice — once per attempt
+        verify(cooldownRepo, times(2)).insert(any(PayoutNotificationCooldown.class));
+    }
+
+    /**
+     * HTTP 200 response with a non-empty messages list — the wamid must be extracted
+     * null-safely and SENT returned.
+     */
+    @Test
+    void sendProfileLink_success200WithWamid_returnsSent() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        var body = new WhatsappTemplateResponse();
+        body.setMessages(java.util.List.of(new WhatsappTemplateResponse.Message("wamid.XYZ789")));
+        doReturn(Response.success(body)).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, result);
+        // Cooldown must NOT be released on success
+        verify(cooldownRepo, never()).deleteById(anyString());
+    }
+
+    /**
+     * HTTP 200 response with null/empty body — must still return SENT without throwing NPE.
+     */
+    @Test
+    void sendProfileLink_success200NullBody_returnsSent_noNpe() throws IOException {
+        when(cooldownRepo.insert(any(PayoutNotificationCooldown.class)))
+                .thenReturn(new PayoutNotificationCooldown("PROFILE_LINK:821234567", new Date()));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+        // Response.success(null) → body() returns null
+        doReturn(Response.success(null)).when(callMock).execute();
+
+        WhatsappNotificationService.ProfileLinkOutcome result = serviceWithCooldown.sendProfileLink(
+                "+27821234567", "izinga_earn_profile_link", Audience.DRIVER, null, 600_000L);
+
+        // Should not throw and must return SENT (a null body is still a successful HTTP response)
+        assertEquals(WhatsappNotificationService.ProfileLinkOutcome.SENT, result);
+        verify(cooldownRepo, never()).deleteById(anyString());
+    }
+
+    // ─── ADR-038 / EWALLET-HELP-01: eWallet template dispatch ──────────────────
+
+    /**
+     * AC-01-01 / ADR-038: When bankAccType is EWALLET, the ewallet template is dispatched
+     * (not v2). Template name must be driver_payout_completed_ewallet, language en, BODY
+     * component only (no BUTTON component).
+     */
+    @Test
+    void notifyDriverPayoutCompleted_ewalletType_dispatchesEwalletTemplate_notV2() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Sipho", java.math.BigDecimal.valueOf(250.00), "payout-ew1", BankAccType.EWALLET);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(eq("testPhoneId"), captor.capture());
+        verify(callMock).execute();
+
+        WhatsappTemplateRequest request = captor.getValue();
+        assertEquals("+27821234567", request.getTo());
+        assertEquals("driver_payout_completed_ewallet", request.getTemplate().getName());
+        assertEquals("en", request.getTemplate().getLanguage().getCode());
+
+        // BODY only — no BUTTON component (Meta 132000 rejection if button is sent)
+        var components = request.getTemplate().getComponents();
+        assertEquals(1, components.size(), "eWallet template must have BODY component only — no BUTTON");
+        var bodyComp = components.get(0);
+        assertEquals(WhatsappTemplateRequest.ComponentType.BODY, bodyComp.getType());
+        assertEquals("Sipho", bodyComp.getParameters().get(0).getText());
+        assertEquals("250.00", bodyComp.getParameters().get(1).getText());
+
+        verify(senderResolver).resolve(Audience.DRIVER, null);
+    }
+
+    /**
+     * AC-01-02 / ADR-038: When bankAccType is CHEQUE (non-EWALLET), v2 template is dispatched
+     * and the ewallet template is not used.
+     */
+    @Test
+    void notifyDriverPayoutCompleted_nonEwalletType_dispatchesV2Template() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Thabo", java.math.BigDecimal.valueOf(180.00), "payout-ew2", BankAccType.CHEQUE);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+
+        assertEquals("driver_payout_completed_v2", captor.getValue().getTemplate().getName(),
+                "CHEQUE type must dispatch v2, not ewallet template");
+    }
+
+    /**
+     * ADR-038: SAVINGS type also dispatches v2 (non-eWallet path).
+     */
+    @Test
+    void notifyDriverPayoutCompleted_savingsType_dispatchesV2Template() throws IOException {
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(callMock);
+
+        service.notifyDriverPayoutCompleted("0821234567", "Nomsa", java.math.BigDecimal.valueOf(90.00), "payout-ew3", BankAccType.SAVINGS);
+
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService).sendMessage(anyString(), captor.capture());
+
+        assertEquals("driver_payout_completed_v2", captor.getValue().getTemplate().getName());
+    }
+
+    /**
+     * AC-01-03 / ADR-038: When EWALLET template returns non-2xx (e.g. not yet Active in Meta),
+     * the service logs the error and falls back to sending v2. No exception propagates.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void notifyDriverPayoutCompleted_ewalletTemplateNon2xx_fallsBackToV2() throws IOException {
+        // First call (eWallet template) returns non-2xx; second call (v2 fallback) returns success.
+        Call<WhatsappTemplateResponse> ewalletCall = mock(Call.class);
+        Call<WhatsappTemplateResponse> v2Call = mock(Call.class);
+
+        var ewalletErrorBody = ResponseBody.create(MediaType.parse("application/json"),
+                "{\"error\":{\"message\":\"Template does not exist\",\"code\":132001}}");
+        when(ewalletCall.execute()).thenReturn(Response.error(400, ewalletErrorBody));
+        when(v2Call.execute()).thenReturn(Response.success(new WhatsappTemplateResponse()));
+
+        // First sendMessage call → eWallet template; second → v2 fallback
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(ewalletCall).thenReturn(v2Call);
+
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-ew4", BankAccType.EWALLET));
+
+        // Both calls must have been made: eWallet attempt + v2 fallback
+        verify(whatsAppService, times(2)).sendMessage(anyString(), any());
+        verify(ewalletCall).execute();
+        verify(v2Call).execute();
+
+        // The fallback call must have used v2 template name
+        ArgumentCaptor<WhatsappTemplateRequest> captor = ArgumentCaptor.forClass(WhatsappTemplateRequest.class);
+        verify(whatsAppService, times(2)).sendMessage(anyString(), captor.capture());
+        var allRequests = captor.getAllValues();
+        assertEquals("driver_payout_completed_ewallet", allRequests.get(0).getTemplate().getName(),
+                "First attempt must be the eWallet template");
+        assertEquals("driver_payout_completed_v2", allRequests.get(1).getTemplate().getName(),
+                "Second attempt (fallback) must be v2");
+    }
+
+    /**
+     * ADR-038: When EWALLET template call throws IOException (ambiguous — Meta may have accepted),
+     * the service logs and returns WITHOUT falling back to v2. Only one sendMessage call is made.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void notifyDriverPayoutCompleted_ewalletTemplateIOException_noFallback() throws IOException {
+        Call<WhatsappTemplateResponse> ewalletCall = mock(Call.class);
+        when(ewalletCall.execute()).thenThrow(new IOException("connection reset"));
+        when(whatsAppService.sendMessage(anyString(), any())).thenReturn(ewalletCall);
+
+        assertDoesNotThrow(() -> service.notifyDriverPayoutCompleted(
+                "0821234567", "Sipho", java.math.BigDecimal.valueOf(103.00), "payout-ew5", BankAccType.EWALLET));
+
+        // Only one sendMessage call was made — no v2 fallback after IOException
+        verify(whatsAppService, times(1)).sendMessage(anyString(), any());
+        verify(ewalletCall).execute();
     }
 }

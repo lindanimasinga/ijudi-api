@@ -196,7 +196,7 @@ class ReconServiceImplIdempotencyTest {
         assertEquals("precondition: same id means equals()", firstOrder, secondOrder)
 
         stubStore(shopId)
-        every { shopPayoutRepo.findByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns existingPayout
+        every { shopPayoutRepo.findAllByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<ShopPayout>()
         every { shopPayoutRepo.save(capture(savedSlot)) } answers { firstArg() }
 
@@ -219,7 +219,7 @@ class ReconServiceImplIdempotencyTest {
         val newOrder = shopOrder("order-new-1", shopId)
 
         stubStore(shopId)
-        every { shopPayoutRepo.findByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns existingPayout
+        every { shopPayoutRepo.findAllByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<ShopPayout>()
         every { shopPayoutRepo.save(capture(savedSlot)) } answers { firstArg() }
 
@@ -250,7 +250,7 @@ class ReconServiceImplIdempotencyTest {
         assert(firstOrder !== secondOrder) { "precondition: different object instances" }
 
         stubMessenger(messengerId)
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns existingPayout
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns listOf(existingPayout)
         val savedSlot = slot<MessengerPayout>()
         every { messengerPayoutRepository.save(capture(savedSlot)) } answers { firstArg() }
 

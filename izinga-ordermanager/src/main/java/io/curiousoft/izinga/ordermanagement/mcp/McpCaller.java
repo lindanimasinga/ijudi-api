@@ -119,6 +119,27 @@ public final class McpCaller {
         return doResolveUserId();
     }
 
+    /**
+     * ADR-029 amendment (C-02): Resolve the caller's full {@link UserProfile} from their phone number.
+     *
+     * <p>Extends the same prefix-loop as {@link #resolveUserId()} but returns the full profile
+     * object instead of just the ID. This allows callers to inspect profile fields (e.g. role,
+     * description) without a second repository round-trip.</p>
+     *
+     * <p>Tie-break rule (C-02 documented): when more than one prefix variant hypothetically maps
+     * to different profiles (a data integrity anomaly — uniqueness constraint should prevent this),
+     * the FIRST matching prefix wins in the order: {@code "0"}, {@code "+27"}, {@code "27"}.
+     * In a healthy dataset only one prefix ever matches.</p>
+     *
+     * <p>Resolution is per-call (no instance caching) — same reasoning as {@link #resolveUserId()}.</p>
+     *
+     * @return the caller's {@link UserProfile}, or {@code null} if callerPhone is absent,
+     *         shorter than 9 digits, or no matching profile exists
+     */
+    public UserProfile resolveCallerProfile() {
+        return doResolveCallerProfile();
+    }
+
     private String doResolveUserId() {
         String callerPhone = getCallerPhone();
         if (callerPhone == null) return null;
@@ -132,6 +153,22 @@ public final class McpCaller {
             }
         }
         LOG.debug("[McpCaller] callerPhone could not be resolved to a userId (no match for any prefix)");
+        return null;
+    }
+
+    private UserProfile doResolveCallerProfile() {
+        String callerPhone = getCallerPhone();
+        if (callerPhone == null) return null;
+        String last9 = CallerIdentityValidator.normalizeLast9(callerPhone);
+        if (last9 == null) return null;
+        for (String prefix : List.of("0", "+27", "27")) {
+            UserProfile u = userProfileRepo.findByMobileNumber(prefix + last9);
+            if (u != null) {
+                LOG.debug("[McpCaller] resolved callerPhone to UserProfile via prefix={}", prefix);
+                return u;
+            }
+        }
+        LOG.debug("[McpCaller] callerPhone could not be resolved to a UserProfile (no match for any prefix)");
         return null;
     }
 }

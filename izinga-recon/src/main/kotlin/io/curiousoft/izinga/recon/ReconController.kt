@@ -5,6 +5,7 @@ import io.curiousoft.izinga.recon.payout.PayoutBundleResults
 import io.curiousoft.izinga.recon.payout.PayoutType
 import io.curiousoft.izinga.recon.payout.ReferralPartnerPayout
 import io.curiousoft.izinga.recon.payout.repo.ReferralPartnerPayoutRepository
+import io.curiousoft.izinga.recon.MergePendingPayoutsResult
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
@@ -91,6 +92,17 @@ class ReconController(
      * @PreAuthorize("hasRole('REFERRAL_PARTNER')") ensures only referral partners
      * can reach this endpoint, and partnerId = principal.name scopes to their own data.
      */
+    /**
+     * ADR-039: One-off production cleanup for duplicate PENDING payouts.
+     * Merges all extras into the newest PENDING payout per toId (messenger and shop).
+     * Idempotent — calling it twice has no additional effect after the first run.
+     *
+     * ADMIN-only. Lindani triggers this manually after deployment.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/admin/merge-pending-payouts")
+    fun mergePendingPayouts(): MergePendingPayoutsResult = reconService.mergePendingPayouts()
+
     @PreAuthorize("hasRole('REFERRAL_PARTNER')")
     @GetMapping("/referral-partner/me/payouts")
     fun getReferralPartnerPayouts(

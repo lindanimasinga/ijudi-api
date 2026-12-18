@@ -100,8 +100,8 @@ class ReferralPartnerPayoutStatusSyncTest {
         )
 
         // stub other payout type lookups to return empty
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(partnerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { referralPartnerPayoutRepository.saveAll(any<Iterable<ReferralPartnerPayout>>()) } returns emptyList()
@@ -134,8 +134,8 @@ class ReferralPartnerPayoutStatusSyncTest {
             payoutItemResults = listOf(PayoutItemResults(toId = partnerId, paid = true, type = PayoutType.REFERRAL_PARTNER))
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(partnerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { referralPartnerPayoutRepository.saveAll(any<Iterable<ReferralPartnerPayout>>()) } returns emptyList()
@@ -167,8 +167,8 @@ class ReferralPartnerPayoutStatusSyncTest {
             payoutItemResults = listOf(PayoutItemResults(toId = partnerId, paid = true, type = PayoutType.REFERRAL_PARTNER))
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(partnerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { referralPartnerPayoutRepository.saveAll(any<Iterable<ReferralPartnerPayout>>()) } returns emptyList()
@@ -201,8 +201,8 @@ class ReferralPartnerPayoutStatusSyncTest {
             payoutItemResults = listOf(PayoutItemResults(toId = partnerId, paid = false, type = PayoutType.REFERRAL_PARTNER))
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(partnerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { referralPartnerPayoutRepository.saveAll(any<Iterable<ReferralPartnerPayout>>()) } returns emptyList()
@@ -226,8 +226,8 @@ class ReferralPartnerPayoutStatusSyncTest {
             payoutItemResults = listOf(PayoutItemResults(toId = partnerId, paid = true, type = PayoutType.REFERRAL_PARTNER))
         )
 
-        every { shopPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(any(), any()) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { ambassadorPayoutRepository.findAllByToIdAndPayoutStage(any(), any()) } returns emptyList()
         every { referralPartnerPayoutRepository.findAllByToIdAndPayoutStage(partnerId, PayoutStage.PROCESSING) } returns listOf(payout)
         every { referralPartnerPayoutRepository.saveAll(any<Iterable<ReferralPartnerPayout>>()) } returns emptyList()

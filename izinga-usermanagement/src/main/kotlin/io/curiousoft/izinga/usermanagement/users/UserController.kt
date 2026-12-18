@@ -288,6 +288,8 @@ class AmbassadorAdminController(
         // photo yet" placeholder) because the ambassador has not yet taken a selfie.
         // UserProfileService.validateUserProfileForCreate() requires imageUrl to be non-blank
         // on all profileService.create() calls; an empty string would cause a 400 here.
+        // ONB-EWALLET-01b REQ-01: blank emailAddress is normalised to null before persisting.
+        val normalizedEmail = request.emailAddress?.trim()?.takeIf { it.isNotBlank() }
         val profile = UserProfile(
             request.name,
             UserProfile.SignUpReason.DELIVERY_DRIVER,
@@ -297,7 +299,7 @@ class AmbassadorAdminController(
             ProfileRoles.AMBASSADOR
         ).apply {
             profileApproved = true
-            emailAddress = request.emailAddress
+            emailAddress = normalizedEmail
         }
 
         val created = profileService.create(profile)

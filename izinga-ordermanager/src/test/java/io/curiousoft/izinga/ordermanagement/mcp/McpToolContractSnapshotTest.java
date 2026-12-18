@@ -82,7 +82,7 @@ import static org.assertj.core.api.Fail.fail;
 import static org.mockito.Mockito.when;
 
 /**
- * ADR-026 D5 REQ-04: Contract snapshot test for all 17 MCP tool definitions (Phase 4 complete; create_user removed Phase 2b).
+ * ADR-026 D5 REQ-04: Contract snapshot test for all 20 MCP tool definitions (Phase 4 complete; create_user removed Phase 2b).
  *
  * <p><strong>Golden file:</strong> {@code src/test/resources/mcp/tool-contract-snapshot.json}.
  * <br>To regenerate: {@code ./mvnw -pl izinga-ordermanager -am test -Dmcp.contract.update=true}</p>
@@ -110,10 +110,10 @@ class McpToolContractSnapshotTest {
     private static final String GOLDEN_FILE_RESOURCE = "/mcp/tool-contract-snapshot.json";
     private static final String UPDATE_FLAG = "mcp.contract.update";
 
-    private static final int EXPECTED_TOOL_COUNT = 19;
+    private static final int EXPECTED_TOOL_COUNT = 20;
 
-    // ---- All 19 expected tool names (alphabetical) — create_user removed ADR-026 Phase 2b;
-    //      notification tools added ADR-029 ----
+    // ---- All 20 expected tool names (alphabetical) — create_user removed ADR-026 Phase 2b;
+    //      notification tools added ADR-029; send_profile_link_notification added ADR-029 amendment ----
     private static final List<String> EXPECTED_TOOL_NAMES = Arrays.asList(
             "attach_uploaded_document_to_user_tag",
             "create_document_upload_session",
@@ -132,6 +132,7 @@ class McpToolContractSnapshotTest {
             "get_required_documents_for_user",
             "recheck_required_documents",
             "send_landing_options_notification",
+            "send_profile_link_notification",
             "send_shop_options_notification",
             "start_order"
     );
@@ -225,7 +226,7 @@ class McpToolContractSnapshotTest {
                 storeStage1CommissionRepo, storeStage2CommissionRepo,
                 eventPublisher, new AmbassadorProperties(), null);
 
-        // ADR-026 Phase 1-5 / ADR-029: wire all real controllers so all 19 tool definitions appear in the snapshot
+        // ADR-026 Phase 1-5 / ADR-029: wire all real controllers so all 20 tool definitions appear in the snapshot
         // (create_user removed Phase 2b; notification tools added ADR-029).
         McpCaller mcpCaller = new McpCaller(userProfileRepo);
         OrderCreationMcpController orderCreationController =
@@ -241,7 +242,7 @@ class McpToolContractSnapshotTest {
         PayoutMcpController payoutMcpController =
                 new PayoutMcpController(reconService, mcpCaller, agentIdentityAuditService);
         NotificationMcpController notificationMcpController =
-                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService);
+                new NotificationMcpController(whatsappNotificationService, mcpCaller, agentIdentityAuditService, 600_000L);
 
         java.util.Map<String, Object> controllerBeans = new java.util.HashMap<>();
         controllerBeans.put("orderCreationMcpController", orderCreationController);
@@ -288,7 +289,7 @@ class McpToolContractSnapshotTest {
     // ---- Structural assertions (independent of golden file) -----------------------------
 
     @Test
-    void providerHasExactly19Tools() {
+    void providerHasExactly20Tools() {
         ToolCallback[] tools = provider.getToolCallbacks();
         assertThat(tools)
                 .as("Expected exactly %d MCP tools", EXPECTED_TOOL_COUNT)

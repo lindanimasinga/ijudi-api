@@ -265,6 +265,93 @@ class McpCallerTest {
         }
     }
 
+    // ---- resolveCallerProfile (C-02) ----
+
+    @Test
+    void resolveCallerProfile_callerPhoneNull_returnsNull() {
+        McpCaller caller = new McpCaller(userProfileRepo);
+
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isNull();
+        verify(userProfileRepo, never()).findByMobileNumber(any());
+    }
+
+    @Test
+    void resolveCallerProfile_callerPhoneTooShort_returnsNull() {
+        StoreScopeContext.setCallerPhone("12345");
+
+        McpCaller caller = new McpCaller(userProfileRepo);
+
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isNull();
+        verify(userProfileRepo, never()).findByMobileNumber(any());
+    }
+
+    /** C-02 tie-break: prefix loop order "0", "+27", "27" — first match wins. */
+    @Test
+    void resolveCallerProfile_foundWithPrefix0_returnsProfile() {
+        StoreScopeContext.setCallerPhone(CALLER_PHONE);
+        UserProfile profile = profileWithId(CALLER_ID);
+        when(userProfileRepo.findByMobileNumber("0" + CALLER_LAST9)).thenReturn(profile);
+
+        McpCaller caller = new McpCaller(userProfileRepo);
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isSameAs(profile);
+        verify(userProfileRepo).findByMobileNumber("0" + CALLER_LAST9);
+        verify(userProfileRepo, never()).findByMobileNumber("+27" + CALLER_LAST9);
+        verify(userProfileRepo, never()).findByMobileNumber("27" + CALLER_LAST9);
+    }
+
+    @Test
+    void resolveCallerProfile_notFoundWithPrefix0_foundWithPlus27_returnsProfile() {
+        StoreScopeContext.setCallerPhone(CALLER_PHONE);
+        UserProfile profile = profileWithId(CALLER_ID);
+        when(userProfileRepo.findByMobileNumber("0" + CALLER_LAST9)).thenReturn(null);
+        when(userProfileRepo.findByMobileNumber("+27" + CALLER_LAST9)).thenReturn(profile);
+
+        McpCaller caller = new McpCaller(userProfileRepo);
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isSameAs(profile);
+        verify(userProfileRepo).findByMobileNumber("0" + CALLER_LAST9);
+        verify(userProfileRepo).findByMobileNumber("+27" + CALLER_LAST9);
+        verify(userProfileRepo, never()).findByMobileNumber("27" + CALLER_LAST9);
+    }
+
+    @Test
+    void resolveCallerProfile_foundWithPrefix27_returnsProfile() {
+        StoreScopeContext.setCallerPhone(CALLER_PHONE);
+        UserProfile profile = profileWithId(CALLER_ID);
+        when(userProfileRepo.findByMobileNumber("0" + CALLER_LAST9)).thenReturn(null);
+        when(userProfileRepo.findByMobileNumber("+27" + CALLER_LAST9)).thenReturn(null);
+        when(userProfileRepo.findByMobileNumber("27" + CALLER_LAST9)).thenReturn(profile);
+
+        McpCaller caller = new McpCaller(userProfileRepo);
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isSameAs(profile);
+        verify(userProfileRepo).findByMobileNumber("0" + CALLER_LAST9);
+        verify(userProfileRepo).findByMobileNumber("+27" + CALLER_LAST9);
+        verify(userProfileRepo).findByMobileNumber("27" + CALLER_LAST9);
+    }
+
+    @Test
+    void resolveCallerProfile_noMatchAnyPrefix_returnsNull() {
+        StoreScopeContext.setCallerPhone(CALLER_PHONE);
+        when(userProfileRepo.findByMobileNumber(anyString())).thenReturn(null);
+
+        McpCaller caller = new McpCaller(userProfileRepo);
+        UserProfile result = caller.resolveCallerProfile();
+
+        assertThat(result).isNull();
+        verify(userProfileRepo).findByMobileNumber("0" + CALLER_LAST9);
+        verify(userProfileRepo).findByMobileNumber("+27" + CALLER_LAST9);
+        verify(userProfileRepo).findByMobileNumber("27" + CALLER_LAST9);
+    }
+
     // ---- Helper ----
 
     private UserProfile profileWithId(String id) {

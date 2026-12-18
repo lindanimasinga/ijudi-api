@@ -361,4 +361,114 @@ class PayFastCheckoutServiceTest {
         amountRands = BigDecimal("800"),
         createdDate = Date(System.currentTimeMillis() - createdMinutesAgo * 60_000L)
     )
+
+    // ─────────────────────────────────────────────────────────────────────────────────────────────
+    // ONB-EWALLET-01b REQ-05: email_address absent when owner email is null or blank
+    // ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `buildPayFastParams omits email_address when owner profile has null emailAddress`() {
+        // ONB-EWALLET-01b REQ-05: null emailAddress on the owner profile → email_address not in params.
+        val store = storeProfile(icaAccepted = true)
+        val ownerProfile = io.curiousoft.izinga.commons.model.UserProfile(
+            "Owner", io.curiousoft.izinga.commons.model.UserProfile.SignUpReason.BUY,
+            "addr", "https://img.test/o.png", "+27811111111",
+            io.curiousoft.izinga.commons.model.ProfileRoles.STORE_ADMIN
+        )
+        ownerProfile.emailAddress = null
+        every { storeRepository.findById("store-1") } returns Optional.of(store)
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.ACTIVE) } returns emptyList()
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.PENDING_PAYMENT) } returns emptyList()
+        val capturedSub = slot<MerchantSubscription>()
+        every { subscriptionRepository.save(capture(capturedSub)) } answers { firstArg() }
+        every { userProfileRepo.findById("owner-1") } returns Optional.of(ownerProfile)
+
+        val result = service.initiateCheckout("store-1", "owner-1", SubscriptionTier.PREMIUM_1)
+
+        assertFalse(result.containsKey("email_address"),
+            "email_address must NOT appear in PayFast params when owner has no email")
+        // Signature must still be present and valid
+        assertNotNull(result["signature"])
+        assertEquals(32, result["signature"]!!.length)
+        val paramsWithoutSignature = result.filterKeys { it != "signature" }
+        val expectedSig = signatureUtil.computeSignature(paramsWithoutSignature)
+        assertEquals(expectedSig, result["signature"],
+            "Signature must be valid even without email_address in the param set")
+    }
+
+    @Test
+    fun `buildPayFastParams omits email_address when owner profile has blank emailAddress`() {
+        // ONB-EWALLET-01b REQ-05: blank emailAddress → email_address not in params.
+        val store = storeProfile(icaAccepted = true)
+        val ownerProfile = io.curiousoft.izinga.commons.model.UserProfile(
+            "Owner", io.curiousoft.izinga.commons.model.UserProfile.SignUpReason.BUY,
+            "addr", "https://img.test/o.png", "+27811111111",
+            io.curiousoft.izinga.commons.model.ProfileRoles.STORE_ADMIN
+        )
+        ownerProfile.emailAddress = "   "
+        every { storeRepository.findById("store-1") } returns Optional.of(store)
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.ACTIVE) } returns emptyList()
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.PENDING_PAYMENT) } returns emptyList()
+        val capturedSub = slot<MerchantSubscription>()
+        every { subscriptionRepository.save(capture(capturedSub)) } answers { firstArg() }
+        every { userProfileRepo.findById("owner-1") } returns Optional.of(ownerProfile)
+
+        val result = service.initiateCheckout("store-1", "owner-1", SubscriptionTier.PREMIUM_1)
+
+        assertFalse(result.containsKey("email_address"),
+            "email_address must NOT appear in PayFast params when owner email is blank")
+        assertNotNull(result["signature"])
+        assertEquals(32, result["signature"]!!.length)
+        val paramsWithoutSignature = result.filterKeys { it != "signature" }
+        val expectedSig = signatureUtil.computeSignature(paramsWithoutSignature)
+        assertEquals(expectedSig, result["signature"],
+            "Signature must be valid even without email_address in the param set")
+    }
+
+    @Test
+    fun `buildPayFastParams omits email_address when userProfileRepo returns empty`() {
+        // ONB-EWALLET-01b REQ-05: owner profile not found → email_address not in params (no UUID fallback).
+        val store = storeProfile(icaAccepted = true)
+        every { storeRepository.findById("store-1") } returns Optional.of(store)
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.ACTIVE) } returns emptyList()
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.PENDING_PAYMENT) } returns emptyList()
+        val capturedSub = slot<MerchantSubscription>()
+        every { subscriptionRepository.save(capture(capturedSub)) } answers { firstArg() }
+        every { userProfileRepo.findById("owner-1") } returns Optional.empty()
+
+        val result = service.initiateCheckout("store-1", "owner-1", SubscriptionTier.PREMIUM_1)
+
+        assertFalse(result.containsKey("email_address"),
+            "email_address must NOT appear in PayFast params when owner profile is not found")
+        // The UUID (owner-1) must also not appear as an email_address value
+        assertFalse(result.values.contains("owner-1"),
+            "owner ID must not be used as email_address fallback (REQ-05 regression guard)")
+        assertNotNull(result["signature"])
+        assertEquals(32, result["signature"]!!.length)
+    }
+
+    @Test
+    fun `buildPayFastParams includes email_address when owner has valid email`() {
+        // ONB-EWALLET-01b REQ-05: regression guard — valid email is still included in params.
+        val store = storeProfile(icaAccepted = true)
+        val ownerProfile = io.curiousoft.izinga.commons.model.UserProfile(
+            "Owner", io.curiousoft.izinga.commons.model.UserProfile.SignUpReason.BUY,
+            "addr", "https://img.test/o.png", "+27811111111",
+            io.curiousoft.izinga.commons.model.ProfileRoles.STORE_ADMIN
+        )
+        ownerProfile.emailAddress = "owner@store.co.za"
+        every { storeRepository.findById("store-1") } returns Optional.of(store)
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.ACTIVE) } returns emptyList()
+        every { subscriptionRepository.findByStoreIdAndStatus("store-1", MerchantSubscriptionStatus.PENDING_PAYMENT) } returns emptyList()
+        val capturedSub = slot<MerchantSubscription>()
+        every { subscriptionRepository.save(capture(capturedSub)) } answers { firstArg() }
+        every { userProfileRepo.findById("owner-1") } returns Optional.of(ownerProfile)
+
+        val result = service.initiateCheckout("store-1", "owner-1", SubscriptionTier.PREMIUM_1)
+
+        assertTrue(result.containsKey("email_address"),
+            "email_address MUST appear in PayFast params when owner has a valid email")
+        assertEquals("owner@store.co.za", result["email_address"])
+        assertNotNull(result["signature"])
+    }
 }

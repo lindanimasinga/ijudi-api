@@ -385,7 +385,7 @@ class ReconServiceTest {
         }
 
         storedPayoutList.forEach {
-            every { messengerPayoutRepository.findByToIdAndPayoutStage(it.toId, PayoutStage.PROCESSING) } returns it
+            every { messengerPayoutRepository.findAllByToIdAndPayoutStage(it.toId, PayoutStage.PROCESSING) } returns listOf(it)
         }
         payoutBundleResults.payoutItemResults.forEach { results ->
             every { messengerPayoutRepository.save(match { it.paid == results.paid  && it.toId == results.toId}) } returnsArgument 0
@@ -470,7 +470,7 @@ class ReconServiceTest {
             }
 
         storedPayoutList.forEach {
-            every { shopPayoutRepository.findByToIdAndPayoutStage(it.toId, PayoutStage.PROCESSING) } returns it
+            every { shopPayoutRepository.findAllByToIdAndPayoutStage(it.toId, PayoutStage.PROCESSING) } returns listOf(it)
         }
         payoutBundleResults.payoutItemResults.forEach { results ->
             every { shopPayoutRepository.save(match { it.paid == results.paid  && it.toId == results.toId}) } returnsArgument 0

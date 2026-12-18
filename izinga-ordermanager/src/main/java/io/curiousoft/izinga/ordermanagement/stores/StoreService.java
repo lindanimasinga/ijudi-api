@@ -82,6 +82,10 @@ public class StoreService extends ProfileServiceImpl<StoreRepository, StoreProfi
 
     @Override
     public StoreProfile create(StoreProfile profile) throws Exception {
+        // ONB-EWALLET-01b REQ-02: blank store emailAddress is normalised to null — not an error.
+        if (profile.getEmailAddress() != null && profile.getEmailAddress().isBlank()) {
+            profile.setEmailAddress(null);
+        }
         UserProfile user = userProfileRepo.findById(profile.getOwnerId())
                 .orElseThrow(() -> new Exception("Store owner with user id does not exist."));
         Optional<StoreProfile> exists = profileRepo.findOneByIdOrShortName(profile.getId(), profile.getShortName());
@@ -492,6 +496,10 @@ public class StoreService extends ProfileServiceImpl<StoreRepository, StoreProfi
      */
     @Override
     public StoreProfile update(String profileId, StoreProfile incoming) throws Exception {
+        // ONB-EWALLET-01b REQ-02: blank store emailAddress is normalised to null — not an error.
+        if (incoming.getEmailAddress() != null && incoming.getEmailAddress().isBlank()) {
+            incoming.setEmailAddress(null);
+        }
         StoreProfile persisted = profileRepo.findById(profileId)
                 .orElseThrow(() -> new Exception("Profile not found"));
 

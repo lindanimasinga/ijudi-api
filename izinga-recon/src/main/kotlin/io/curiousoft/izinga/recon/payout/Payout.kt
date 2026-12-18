@@ -37,6 +37,12 @@ abstract class Payout(
     var failureReason: String? = null
     /** GAP-3: number of times this payout has been submitted and come back with paid=false. */
     var attemptCount: Int = 0
+    /**
+     * ADR-039: id of the survivor payout that this payout was merged into.
+     * Null for all non-MERGED payouts. When payoutStage == MERGED this field points
+     * to the surviving PENDING payout that absorbed this document's orders and tips.
+     */
+    var mergedIntoId: String? = null
 }
 
 /**
@@ -193,7 +199,13 @@ class ReferralPartnerPayout(
 }
 
 enum class PayoutStage {
-    PENDING, PROCESSING, COMPLETED, VOIDED
+    PENDING, PROCESSING, COMPLETED, VOIDED,
+    /**
+     * ADR-039: terminal stage for a payout that was absorbed into a newer PENDING payout on
+     * failed FNB result. The document is kept for the audit trail. [Payout.mergedIntoId] points
+     * to the surviving payout. MERGED payouts are never sent in an FNB CSV export.
+     */
+    MERGED
 }
 
 fun generateId(): String {

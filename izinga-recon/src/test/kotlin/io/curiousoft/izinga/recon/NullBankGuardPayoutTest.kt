@@ -138,7 +138,7 @@ class NullBankGuardPayoutTest {
 
         every { userProfileRepo.findById(messengerId) } returns Optional.of(messenger)
         every { messengerPayoutRepository.existsByToIdAndOrderId(messengerId, order.id!!) } returns false
-        every { messengerPayoutRepository.findByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns null
+        every { messengerPayoutRepository.findAllByToIdAndPayoutStage(messengerId, PayoutStage.PENDING) } returns emptyList()
         every { messengerPayoutRepository.save(any()) } returns savedPayout
 
         val result = sut.generatePayoutForMessengerAndOrder(order)
@@ -215,7 +215,7 @@ class NullBankGuardPayoutTest {
 
         every { storeRepo.findById(shopId) } returns Optional.of(store)
         every { shopPayoutRepository.existsByToIdAndOrderId(shopId, order.id!!) } returns false
-        every { shopPayoutRepository.findByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns null
+        every { shopPayoutRepository.findAllByToIdAndPayoutStage(shopId, PayoutStage.PENDING) } returns emptyList()
         every { shopPayoutRepository.save(any()) } returns savedPayout
 
         val result = sut.generatePayoutForShopAndOrder(order)
