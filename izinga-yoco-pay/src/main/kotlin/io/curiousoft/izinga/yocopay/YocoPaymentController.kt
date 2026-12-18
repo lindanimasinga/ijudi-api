@@ -48,8 +48,11 @@ class YocoPaymentController(private val yocoConfiguration: YocoConfiguration,
         return verifyPaymentSuccess(successEvent = successEvent, yocoHash = yocoHash)
     }
 
-    @PostMapping("/finalise/json")
-    fun verifyPaymentSuccess(@RequestBody successEvent: YocoEvent, yocoHash: String): ResponseEntity<Any> {
+    // SEC-YOCO-01: @PostMapping("/finalise/json") removed — this method is an internal helper
+    // called only by the HMAC-validated /finalise/raw handler above. Exposing it as a public
+    // HTTP endpoint allowed order-completion with no HMAC check and no authentication.
+    // Visibility changed to internal so in-module unit tests can still invoke it directly.
+    internal fun verifyPaymentSuccess(@RequestBody successEvent: YocoEvent, yocoHash: String): ResponseEntity<Any> {
         log.info("yoco payment is ${successEvent.type}")
         log.info("yoco payment event payload ${jacksonObjectMapper().writeValueAsString(successEvent)}")
         val paymentSuccessful = successEvent.type == "payment.succeeded"

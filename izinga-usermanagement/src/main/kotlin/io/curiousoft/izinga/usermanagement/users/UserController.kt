@@ -45,6 +45,36 @@ class UserController(
         // via POST /user/{userId}/referral-code.
         val effectiveRef = if (!ref.isNullOrBlank()) ref else profile.referralCode
         profile.referralCode = null
+
+        // F4-1 fix: strip privileged and server-managed fields from anonymous create requests.
+        // POST /user is intentionally public (self-registration flow). These fields must only
+        // be set by privileged server-side flows — never from the request body on initial create.
+        //
+        // - role: privileged roles (ADMIN, STORE_ADMIN, MESSENGER_ADMIN) are downgraded to CUSTOMER.
+        //   Normal roles (CUSTOMER, MESSENGER, STORE, AMBASSADOR, REFERRAL_PARTNER) are preserved.
+        //   STORE/MESSENGER roles are set during registration when the user selects their service type.
+        //   The existing update() guard (UserProfileService) separately blocks privileged self-assignment
+        //   on PATCH /user/{id}; this guard covers the create path which update() does not reach.
+        //
+        // - profileApproved: cleared unconditionally. Admin or store-admin approval only.
+        // - icaAccepted / icaAcceptedDate / icaVersion: cleared. ICA acceptance is recorded via
+        //   the PATCH /user/{id} update flow after the user explicitly views and accepts the ICA.
+        val privilegedRoles = setOf(ProfileRoles.ADMIN, ProfileRoles.STORE_ADMIN, ProfileRoles.MESSENGER_ADMIN)
+        if (profile.role in privilegedRoles) {
+            logger.warn("F4-1: stripping privileged role={} to CUSTOMER for mobileNumber={}", profile.role, profile.mobileNumber)
+            profile.role = ProfileRoles.CUSTOMER
+        }
+        if (profile.profileApproved == true) {
+            logger.warn("F4-1: stripping profileApproved=true from create request for mobileNumber={}", profile.mobileNumber)
+            profile.profileApproved = false
+        }
+        if (profile.icaAccepted != null || profile.icaAcceptedDate != null || profile.icaVersion != null) {
+            logger.warn("F4-1: stripping ICA fields from create request for mobileNumber={}", profile.mobileNumber)
+            profile.icaAccepted = null
+            profile.icaAcceptedDate = null
+            profile.icaVersion = null
+        }
+
         logger.info("Create user request for mobileNumber={} effectiveRef={}", profile.mobileNumber, effectiveRef)
         val created = profileService.create(profile, effectiveRef)
         logger.info("User created with id={}", created.id)
