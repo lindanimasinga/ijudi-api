@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.26.0] — 2026-12-19
+
+**Release type:** Security Patch Release — Pentest Remediation (SEC-PII-01, SEC-YOCO-01, SEC-TIP-01).
+
+**Release gates:**
+- Code Review PASS on all security branches before merge to develop.
+- Full unscoped reactor suite: 984 tests / 0 failures / 0 errors on develop (d2a6ca15).
+- QA full regression pass on release/1.26.0: PENDING (Gate 2 not yet complete).
+- Release approved by Lindani Masinga: PENDING.
+
+**Finish-blockers before release/*→main:**
+1. Manual mode required (auto-mode classifier blocks `git flow release finish`).
+2. Prod Mongo URI + WhatsApp `cloud.appSecret` rotation (#148) — backend logged "whatsapp.cloud.appSecret is not configured".
+3. JUnit4 silent-skip test-count gap: confirm full JUnit4 suite count is accurate before sign-off.
+4. QA full regression PASS on this release branch.
+
+**Non-blocking follow-up:**
+- Rate-limiting on `/public/tip-recipient` — ADR to be raised post-release.
+
+**Deployment sequence:** ijudi-api backend first. All dependent frontends (izinga-pay 1.2.0,
+furniture-delivery-app 2.8.0, cs-lifestyle 1.0.0, izinga-onboarding 1.34.0) depend on the
+new `/public/tip-recipient` endpoint and the authenticated `/user` gate. Deploy backend before
+any frontend.
+
+**Rollback:** redeploy tag `1.25.0`. The new `/public/tip-recipient` endpoint and log-redaction
+changes are purely additive. Removing the `/yoco/payment/finalise/json` endpoint (SEC-YOCO-01)
+is a breaking removal — ensure no client is calling that path before rolling forward.
+
+### Changes
+
+**SEC-PII-01 — Authenticated /user endpoint**
+- [SECURITY] `GET /user/{mobileNumber}` and related user-lookup paths now require a valid Firebase
+  JWT Bearer token. Unauthenticated callers receive HTTP 401. This closes the open PII exposure
+  identified in the pen-test.
+
+**SEC-YOCO-01 — Remove unauthenticated /finalise/json endpoint**
+- [REMOVED] `POST /yoco/payment/finalise/json` removed. The authenticated Yoco webhook path
+  `/yoco/payment/finalise/raw` (HMAC-signed) remains and is the only valid finalisation channel.
+  Any client still calling `/finalise/json` must be updated before this release ships.
+
+**SEC-TIP-01 — Narrow public tip-recipient lookup**
+- [NEW] `GET /public/tip-recipient?mobileNumber={number}` — returns only the display name and
+  masked identifier required for the anonymous tip confirmation screen. No PII beyond name is
+  exposed. Phone number is normalised and not echoed back.
+- [IMPROVED] Phone number redacted from tip-recipient and user-lookup log statements (replaced
+  with `[REDACTED]`).
+
+---
+
 ## [1.25.0] — 2026-12-15
 
 **Release type:** Minor Feature Release — PAYOUT-MERGE-01 (ADR-039) + EWALLET-HELP-01 Scope 1 (ADR-038).
