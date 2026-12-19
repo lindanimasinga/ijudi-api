@@ -87,6 +87,13 @@ public class SecurityConfig {
                         // @PreAuthorize alone cannot produce 401 for anonymous callers while anyRequest().permitAll()
                         // is in effect — the filter chain must demand the token first. Never remove.
                         .requestMatchers(PATCH, "/user/*").authenticated()
+                        // SEC-TIP-01 / SEC-PII-01: narrow public projection for the anonymous tip flow.
+                        // pay.izinga.co.za/tip is served to anonymous QR-code scanners who cannot supply
+                        // a Bearer token. The /public/tip-recipient endpoint returns ONLY id, name, imageUrl
+                        // (TipRecipientResponse) — all bank/PII fields are absent by design.
+                        // This matcher MUST remain ABOVE the GET /user/** authenticated() matcher below,
+                        // and ABOVE anyRequest(). Never remove without a corresponding SEC-PII-01 audit.
+                        .requestMatchers(GET, "/public/tip-recipient/**").permitAll()
                         // SEC-PII-01: gate /user collection and individual profile REST endpoints.
                         // GET /user (collection) — returns all profiles incl. bank/PII — admin roles only.
                         // GET /user/** (single profile + sub-paths) — requires auth; fine-grained
