@@ -42,8 +42,11 @@ class PublicTipController(
      */
     @GetMapping(value = ["/{idOrPhone}"], produces = ["application/json"])
     fun findTipRecipient(@PathVariable idOrPhone: String): ResponseEntity<TipRecipientResponse> {
-        logger.info("Public tip-recipient lookup for idOrPhone={}", idOrPhone)
-        val user = if (isSAMobileNumber(idOrPhone)) {
+        // SEC-TIP-01 / SEC-PII-01: redact phone numbers from logs — log type, not value.
+        val isPhone = isSAMobileNumber(idOrPhone)
+        val loggable = if (isPhone) "PHONE_REDACTED" else idOrPhone
+        logger.info("Public tip-recipient lookup type={}", if (isPhone) "phone" else "id")
+        val user = if (isPhone) {
             profileService.findUserByPhone(idOrPhone)
         } else {
             profileService.find(idOrPhone)
@@ -51,14 +54,14 @@ class PublicTipController(
         return if (user != null) {
             val id = user.id
             if (id == null) {
-                logger.warn("Found user with null id for idOrPhone={} — returning 404", idOrPhone)
+                logger.warn("Found user with null id for loggable={} — returning 404", loggable)
                 ResponseEntity.notFound().build()
             } else {
                 logger.info("Tip-recipient found id={}", id)
                 ResponseEntity.ok(TipRecipientResponse(id = id, name = user.name, imageUrl = user.imageUrl))
             }
         } else {
-            logger.info("Tip-recipient not found for idOrPhone={}", idOrPhone)
+            logger.info("Tip-recipient not found loggable={}", loggable)
             ResponseEntity.notFound().build()
         }
     }

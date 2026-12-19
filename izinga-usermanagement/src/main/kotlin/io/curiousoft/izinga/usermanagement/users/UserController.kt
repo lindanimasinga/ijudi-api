@@ -100,13 +100,16 @@ class UserController(
 
     @GetMapping(value = ["/{id}"], produces = ["application/json"])
     fun findUser(@PathVariable id: String?): ResponseEntity<Profile> {
-        logger.info("Find user request for idOrPhone={}", id)
-        val user: Profile? = if (isSAMobileNumber(id!!)) profileService.findUserByPhone(id) else profileService.find(id)
+        // SEC-PII-01: redact phone numbers from logs — log type, not value.
+        val isPhone = isSAMobileNumber(id!!)
+        val loggable = if (isPhone) "PHONE_REDACTED" else id
+        logger.info("Find user request type={}", if (isPhone) "phone" else "id")
+        val user: Profile? = if (isPhone) profileService.findUserByPhone(id) else profileService.find(id)
         return if (user != null) {
             logger.info("Found user id={}", user.id)
             ResponseEntity.ok(user)
         } else {
-            logger.info("User not found for idOrPhone={}", id)
+            logger.info("User not found loggable={}", loggable)
             ResponseEntity.notFound().build()
         }
     }
